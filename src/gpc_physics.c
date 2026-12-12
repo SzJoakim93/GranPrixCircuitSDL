@@ -623,7 +623,8 @@ double gpc_car_lateral_right(const GpcCar *c)
 
 double gpc_car_yaw_right(const GpcCar *c)
 {
-    return -(double)s16(c->heading) * (6.283185307179586 / 65536.0);
+    /* The high byte indexes DS:5D52, a sine table in degrees. */
+    return -(double)s16(c->heading) * (3.141592653589793 / (180.0 * 256.0));
 }
 
 int gpc_car_speed_display(const GpcCar *c) { return (int)((c->speed >> 8) & 0xFF); }

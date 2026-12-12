@@ -1,8 +1,6 @@
 /*
  * gpc_render.c - see gpc_render.h.  C89, needs -lm.
- * Port of the drawing code in index.html (camera transform, near-plane clip,
- * perspective projection) with a span-based polygon filler instead of
- * canvas fill()/stroke().
+ * Polygon renderer using the original game's road-depth and width tables.
  */
 #include "gpc_render.h"
 
@@ -10,7 +8,6 @@
 #include <stdlib.h>
 #include <string.h>
 
-/* Constants copied from index.html (world units are resolution independent). */
 #define ROAD_WIDTH             330.0
 #define CENTRAL_SIGNAL_LENGTH    0.035
 #define BORDER_SIGNAL_LENGTH     1.08
@@ -19,10 +16,26 @@
 #define TUNNEL_HEIGHT          100.0
 #define DRAW_DIST             5000.0
 #define NEAR                     5.0
-/* Screen constants: JS values halved (640x400 -> 320x200). */
+#define FAR_DEPTH              (39.0 * SEG_LEN)
 #define CX    160.0
-#define CY    130.0
-#define FOV   200.0
+#define CAMERA_HEIGHT 50.0
+/* DS:0560 lateral scale times (depth + 1347) is 19.404e6 at drawn slots. */
+#define ROAD_PERSPECTIVE 19404000.0
+#define ROAD_DEPTH_ORIGIN 1347.0
+#define ROAD_ANGLE_LIMIT 0x5800
+
+/* DS:742C, entries 1..40: screen row at the car and each piece ahead. */
+static const int road_rows[40] = {
+    111,104,99,95,92,90,88,86,85,84,83,82,81,80,79,79,78,78,77,77,
+    77,76,76,76,75,75,75,75,74,74,74,74,74,73,73,73,73,73,73,72
+};
+
+/* Cumulative DS:0500 distances, from the car through the next 39 pieces. */
+static const int road_depths[40] = {
+    0,262,522,799,1067,1286,1549,1871,2060,2273,2514,2790,3108,3479,3689,
+    3918,4169,4445,4624,4881,5089,5311,5632,5894,6128,6377,6643,6928,7171,
+    7429,7703,7995,8306,8470,8815,8997,9815,10017,10446,11746
+};
 
 typedef struct V3 { double x, y, z; } V3;
 typedef struct V2 { double x, y; } V2;
@@ -186,29 +199,120 @@ static V3 to_camera(const Ctx *k, V3 p)
     return r;
 }
 
-static V3 near_intersect(V3 a, V3 b)
+static V3 depth_intersect(V3 a, V3 b, double depth)
 {
     V3 r;
-    double t = (NEAR - a.z) / (b.z - a.z);
+    double t = (depth - a.z) / (b.z - a.z);
     r.x = a.x + (b.x - a.x) * t;
     r.y = a.y + (b.y - a.y) * t;
-    r.z = NEAR;
+    r.z = depth;
     return r;
 }
 
-/* Sutherland-Hodgman against z >= NEAR.  out must hold 2*n points. */
-static int clip_near(const V3 *in, int n, V3 *out)
+/* Sutherland-Hodgman against one depth plane. */
+static int clip_depth(const V3 *in, int n, V3 *out, double depth, int near_plane)
 {
     int i, m = 0;
     for (i = 0; i < n; i++) {
         V3 a = in[i];
         V3 b = in[(i + 1) % n];
-        int a_in = a.z >= NEAR;
-        int b_in = b.z >= NEAR;
+        int a_in = near_plane ? a.z >= depth : a.z <= depth;
+        int b_in = near_plane ? b.z >= depth : b.z <= depth;
         if (a_in) out[m++] = a;
-        if (a_in != b_in) out[m++] = near_intersect(a, b);
+        if (a_in != b_in) out[m++] = depth_intersect(a, b, depth);
     }
     return m;
+}
+
+static V2 project_camera(V3 v)
+{
+    double distance = v.z / SEG_LEN;
+    int i = (int)distance;
+    double row, scale;
+    V2 p;
+
+    if (i >= 39) {
+        row = road_rows[39];
+    } else {
+        double f = distance - i;
+        row = road_rows[i] + (road_rows[i + 1] - road_rows[i]) * f;
+    }
+    /* DS:04C0: half-road width is six pixels per row below row 70. */
+    scale = 6.0 * (row - 70.0) / ROAD_WIDTH;
+    p.x = CX + v.x * scale;
+    p.y = row - (v.y + CAMERA_HEIGHT) * scale;
+    return p;
+}
+
+static double road_depth(double p)
+{
+    int i;
+    if (p <= 0.0) return 0.0;
+    if (p >= GPC_ROAD_SLOTS) return road_depths[GPC_ROAD_SLOTS];
+    i = (int)p;
+    return road_depths[i] + (road_depths[i + 1] - road_depths[i]) * (p - i);
+}
+
+static double road_lateral(const GpcCamera *cam, double p)
+{
+    int n;
+    for (n = 1; n < cam->road_count - 1 && p > cam->road_p[n]; n++) {}
+    return cam->road_x[n - 1] +
+           cam->road_sin[n] * (road_depth(p) - road_depth(cam->road_p[n - 1]));
+}
+
+/* v.x = lateral in road half-widths, v.y = height, v.z = pieces ahead. */
+static V2 project_road(const GpcCamera *cam, V3 v)
+{
+    double scale = ROAD_PERSPECTIVE / (road_depth(v.z) + ROAD_DEPTH_ORIGIN);
+    double row = 68.0 + scale / 335.0;
+    double half = 6.0 * (row - 70.0);
+    V2 p;
+    p.x = CX + road_lateral(cam, v.z) * scale / 65536.0 + v.x * half;
+    p.y = row - v.y * half / ROAD_WIDTH;
+    return p;
+}
+
+static int road_curve(const GpcTrack *t, int i)
+{
+    if (i < 1 || i >= t->count) return 0;
+    return (int)floor((t->seg[i].heading - t->seg[i - 1].heading) /
+                      GPC_CURVE_UNIT_RAD + 0.5);
+}
+
+static int world_to_road(const GpcCamera *cam, V3 w, V3 *out)
+{
+    const GpcTrack *t = cam->road;
+    int first = (int)floor(cam->road_pos);
+    int i, found = 0;
+    double best = 1e30;
+
+    for (i = first; i <= first + GPC_ROAD_SLOTS + 2; i++) {
+        const GpcSeg *prv, *cur;
+        double dx, dz, len2, f, cx, cz, lateral;
+        if (i < 1 || i >= t->count) continue;
+        prv = &t->seg[i - 1];
+        cur = &t->seg[i];
+        if (!prv->valid) continue;
+        dx = cur->x - prv->x;
+        dz = cur->z - prv->z;
+        len2 = dx * dx + dz * dz;
+        if (len2 < 1e-9) continue;
+        f = ((w.x - prv->x) * dx + (w.z - prv->z) * dz) / len2;
+        if (f < -1e-6 || f > 1.0 + 1e-6) continue;
+        cx = prv->x + dx * f;
+        cz = prv->z + dz * f;
+        lateral = ((w.x - cx) * cur->off_x + (w.z - cz) * cur->off_z) /
+                  (ROAD_WIDTH * ROAD_WIDTH);
+        if (fabs(lateral) < best) {
+            best = fabs(lateral);
+            out->x = lateral;
+            out->y = w.y - (prv->y + (cur->y - prv->y) * f);
+            out->z = (double)(i - 1) + f - cam->road_pos;
+            found = 1;
+        }
+    }
+    return found;
 }
 
 /*
@@ -270,29 +374,44 @@ static void fill_poly(GpcCanvas *c, const V2 *p, int n, gpc_u8 color)
 
 static void draw_quad(const Ctx *k, V3 a, V3 b, V3 cc, V3 d, gpc_u8 color)
 {
-    V3 in[4], cl[8];
-    V2 sp[8];
+    V3 in[4], near_clipped[8], cl[10];
+    V2 sp[10];
     int n, i;
 
+    if (k->cam->road) {
+        in[0] = a; in[1] = b; in[2] = cc; in[3] = d;
+        n = clip_depth(in, 4, near_clipped, 0.0, 1);
+        if (n < 3) return;
+        n = clip_depth(near_clipped, n, cl, GPC_ROAD_SLOTS, 0);
+        if (n < 3) return;
+        for (i = 0; i < n; i++) sp[i] = project_road(k->cam, cl[i]);
+        fill_poly(k->cv, sp, n, color);
+        return;
+    }
     in[0] = to_camera(k, a);
     in[1] = to_camera(k, b);
     in[2] = to_camera(k, cc);
     in[3] = to_camera(k, d);
 
-    n = clip_near(in, 4, cl);
+    n = clip_depth(in, 4, near_clipped, NEAR, 1);
     if (n < 3) return;
-    for (i = 0; i < n; i++) {
-        double s = FOV / cl[i].z;
-        sp[i].x = cl[i].x * s + CX;
-        sp[i].y = -cl[i].y * s + CY;
-    }
+    n = clip_depth(near_clipped, n, cl, FAR_DEPTH, 0);
+    if (n < 3) return;
+    for (i = 0; i < n; i++) sp[i] = project_camera(cl[i]);
     fill_poly(k->cv, sp, n, color);
 }
 
 /* point on a segment's cross line: centre + off * f (f = -1 left, +1 right) */
-static V3 edge(const GpcSeg *s, double f, double dy)
+static V3 edge(const Ctx *k, const GpcTrack *t, int i, double f, double dy)
 {
+    const GpcSeg *s = &t->seg[i];
     V3 r;
+    if (k->cam->road) {
+        r.x = f;
+        r.y = s->y + dy;
+        r.z = (double)i - k->cam->road_pos;
+        return r;
+    }
     r.x = s->x + s->off_x * f;
     r.y = s->y + dy;
     r.z = s->z + s->off_z * f;
@@ -316,27 +435,27 @@ static void road_segment(const Ctx *k, const GpcTrack *t, int i)
     if (!prv->valid) return;                      /* seed has no width */
 
     /* road */
-    draw_quad(k, edge(cur, -1, 0), edge(prv, -1, 0),
-                 edge(prv,  1, 0), edge(cur,  1, 0), GPC_C_DKGRAY);
+    draw_quad(k, edge(k, t, i, -1, 0), edge(k, t, i - 1, -1, 0),
+                 edge(k, t, i - 1,  1, 0), edge(k, t, i,  1, 0), GPC_C_DKGRAY);
 
     if (cur->shakers) {
         gpc_u8 col = shaker_colors[i % 4];
-        draw_quad(k, edge(cur, -1, 0), edge(prv, -1, 0),
-                     edge(prv, -SHAKER_LENGTH, 0), edge(cur, -SHAKER_LENGTH, 0), col);
-        draw_quad(k, edge(cur, 1, 0), edge(prv, 1, 0),
-                     edge(prv, SHAKER_LENGTH, 0), edge(cur, SHAKER_LENGTH, 0), col);
+        draw_quad(k, edge(k, t, i, -1, 0), edge(k, t, i - 1, -1, 0),
+                     edge(k, t, i - 1, -SHAKER_LENGTH, 0), edge(k, t, i, -SHAKER_LENGTH, 0), col);
+        draw_quad(k, edge(k, t, i, 1, 0), edge(k, t, i - 1, 1, 0),
+                     edge(k, t, i - 1, SHAKER_LENGTH, 0), edge(k, t, i, SHAKER_LENGTH, 0), col);
     } else {
-        draw_quad(k, edge(cur, -1, 0), edge(prv, -1, 0),
-                     edge(prv, -BORDER_SIGNAL_LENGTH, 0), edge(cur, -BORDER_SIGNAL_LENGTH, 0),
+        draw_quad(k, edge(k, t, i, -1, 0), edge(k, t, i - 1, -1, 0),
+                     edge(k, t, i - 1, -BORDER_SIGNAL_LENGTH, 0), edge(k, t, i, -BORDER_SIGNAL_LENGTH, 0),
                      GPC_C_WHITE);
-        draw_quad(k, edge(cur, 1, 0), edge(prv, 1, 0),
-                     edge(prv, BORDER_SIGNAL_LENGTH, 0), edge(cur, BORDER_SIGNAL_LENGTH, 0),
+        draw_quad(k, edge(k, t, i, 1, 0), edge(k, t, i - 1, 1, 0),
+                     edge(k, t, i - 1, BORDER_SIGNAL_LENGTH, 0), edge(k, t, i, BORDER_SIGNAL_LENGTH, 0),
                      GPC_C_WHITE);
     }
 
     if ((i & 4) == 0) {
-        draw_quad(k, edge(cur, -CENTRAL_SIGNAL_LENGTH, 0), edge(prv, -CENTRAL_SIGNAL_LENGTH, 0),
-                     edge(prv,  CENTRAL_SIGNAL_LENGTH, 0), edge(cur,  CENTRAL_SIGNAL_LENGTH, 0),
+        draw_quad(k, edge(k, t, i, -CENTRAL_SIGNAL_LENGTH, 0), edge(k, t, i - 1, -CENTRAL_SIGNAL_LENGTH, 0),
+                     edge(k, t, i - 1,  CENTRAL_SIGNAL_LENGTH, 0), edge(k, t, i,  CENTRAL_SIGNAL_LENGTH, 0),
                      GPC_C_WHITE);
     }
 }
@@ -351,12 +470,12 @@ static void tunnel_segment(const Ctx *k, const GpcTrack *t, int i)
     if (!cur->tunnel || !prv->valid) return;
 
     /* left wall, right wall, roof */
-    draw_quad(k, edge(cur, -B, 0), edge(prv, -B, 0),
-                 edge(prv, -B, H), edge(cur, -B, H), GPC_C_BLACK);
-    draw_quad(k, edge(cur,  B, 0), edge(prv,  B, 0),
-                 edge(prv,  B, H), edge(cur,  B, H), GPC_C_BLACK);
-    draw_quad(k, edge(cur,  B, H), edge(prv,  B, H),
-                 edge(prv, -B, H), edge(cur, -B, H), GPC_C_BLACK);
+    draw_quad(k, edge(k, t, i, -B, 0), edge(k, t, i - 1, -B, 0),
+                 edge(k, t, i - 1, -B, H), edge(k, t, i, -B, H), GPC_C_BLACK);
+    draw_quad(k, edge(k, t, i,  B, 0), edge(k, t, i - 1,  B, 0),
+                 edge(k, t, i - 1,  B, H), edge(k, t, i,  B, H), GPC_C_BLACK);
+    draw_quad(k, edge(k, t, i,  B, H), edge(k, t, i - 1,  B, H),
+                 edge(k, t, i - 1, -B, H), edge(k, t, i, -B, H), GPC_C_BLACK);
 }
 
 void gpc_draw_road(GpcCanvas *cv, const GpcTrack *t, const GpcCamera *cam)
@@ -415,9 +534,42 @@ GpcCamera gpc_camera_on_track(const GpcTrack *t, double pos)
     f = pos - (double)k;
     c.x = t->seg[k].x + (t->seg[k + 1].x - t->seg[k].x) * f;
     c.z = t->seg[k].z + (t->seg[k + 1].z - t->seg[k].z) * f;
-    c.y = 50.0;
+    c.y = CAMERA_HEIGHT;
     c.rot_y = -t->seg[k + 1].heading;
-    c.rot_x = -0.29;
+    c.rot_x = 0.0;
+    c.road = NULL;
+    c.road_pos = 0.0;
+    c.road_count = 0;
+    return c;
+}
+
+GpcCamera gpc_camera_on_road(const GpcTrack *t, double pos, double lateral,
+                             double heading)
+{
+    GpcCamera c = gpc_camera_on_track(t, pos);
+    int first = (int)floor(pos), n = 1;
+    double angle = heading, f = pos - floor(pos);
+
+    c.road = t;
+    c.road_pos = pos;
+    c.road_p[0] = 0.0;
+    c.road_x[0] = lateral;
+    c.road_sin[0] = 0.0;
+    for (;;) {
+        double p = (double)n - f;
+        if (p > GPC_ROAD_SLOTS) p = GPC_ROAD_SLOTS;
+        /* 1000:1021A adds curve * 64; DS:5D52 is a sine table in degrees. */
+        angle += road_curve(t, first + n) * 64.0;
+        if (angle > ROAD_ANGLE_LIMIT) angle = ROAD_ANGLE_LIMIT;
+        if (angle < -ROAD_ANGLE_LIMIT) angle = -ROAD_ANGLE_LIMIT;
+        c.road_p[n] = p;
+        c.road_sin[n] = sin(angle * 3.141592653589793 / (180.0 * 256.0));
+        c.road_x[n] = c.road_x[n - 1] +
+                      c.road_sin[n] * (road_depth(p) - road_depth(c.road_p[n - 1]));
+        n++;
+        if (p >= GPC_ROAD_SLOTS) break;
+    }
+    c.road_count = n;
     return c;
 }
 
@@ -444,18 +596,27 @@ int gpc_project_point(const GpcCamera *cam, const double p[3],
 {
     Ctx k;
     V3 w, v;
-    double s;
+    V2 screen;
 
+    w.x = p[0]; w.y = p[1]; w.z = p[2];
+    if (cam->road) {
+        if (!world_to_road(cam, w, &v) || v.z < 0.0 || v.z > GPC_ROAD_SLOTS)
+            return 0;
+        screen = project_road(cam, v);
+        *sx = screen.x;
+        *sy = screen.y;
+        *depth = road_depth(v.z);
+        return 1;
+    }
     k.cv = NULL;
     k.cam = cam;
     k.cry = cos(cam->rot_y);  k.sry = sin(cam->rot_y);
     k.crx = cos(cam->rot_x);  k.srx = sin(cam->rot_x);
-    w.x = p[0]; w.y = p[1]; w.z = p[2];
     v = to_camera(&k, w);
-    if (v.z < NEAR) return 0;
-    s = FOV / v.z;
-    *sx = v.x * s + CX;
-    *sy = -v.y * s + CY;
+    if (v.z < NEAR || v.z > FAR_DEPTH) return 0;
+    screen = project_camera(v);
+    *sx = screen.x;
+    *sy = screen.y;
     *depth = v.z;
     return 1;
 }
@@ -472,5 +633,10 @@ void gpc_draw_world_quad(GpcCanvas *cv, const GpcCamera *cam,
     vb.x = b[0]; vb.y = b[1]; vb.z = b[2];
     vd.x = d[0]; vd.y = d[1]; vd.z = d[2];
     ve.x = e[0]; ve.y = e[1]; ve.z = e[2];
+    if (cam->road) {
+        if (!world_to_road(cam, va, &va) || !world_to_road(cam, vb, &vb) ||
+            !world_to_road(cam, vd, &vd) || !world_to_road(cam, ve, &ve))
+            return;
+    }
     draw_quad(&k, va, vb, vd, ve, color);
 }

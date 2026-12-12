@@ -41,7 +41,8 @@ static GpcCamera cam_on(const GpcTrack *t, int k)
     c.y = 50.0;
     c.z = t->seg[k].z;
     c.rot_y = -t->seg[k].heading;
-    c.rot_x = -0.29;
+    c.rot_x = 0.0;
+    c.road = NULL;
     return c;
 }
 
@@ -83,8 +84,9 @@ int main(int argc, char **argv)
 
     build_js_track(&track);
 
-    cams[0].x = 0;   cams[0].y = 50; cams[0].z = -200; cams[0].rot_y = 0; cams[0].rot_x = -0.29;
-    cams[1].x = 0;   cams[1].y = 50; cams[1].z = 400;  cams[1].rot_y = 0; cams[1].rot_x = -0.29;
+    memset(cams, 0, sizeof(cams));
+    cams[0].x = 0;   cams[0].y = 50; cams[0].z = -200; cams[0].rot_y = 0; cams[0].rot_x = 0;
+    cams[1].x = 0;   cams[1].y = 50; cams[1].z = 400;  cams[1].rot_y = 0; cams[1].rot_x = 0;
     cams[2] = cam_on(&track, 14);
     cams[3] = cam_on(&track, 27);
     cams[4] = cam_on(&track, 36);

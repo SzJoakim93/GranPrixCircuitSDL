@@ -6,11 +6,13 @@ It turns out to work more or less for [The Cycles](https://en.wikipedia.org/wiki
 
 # SDL driving prototype
 
-The C SDL action base uses `FileFormat\tracks.json` for the decoded circuits
-and `bin\Data\CAR1.PES` for the original dashboard. Build it with
-`mingw32-make`, then run `bin\GrandPrix-SDL.exe` from the project directory.
-The optional arguments are a track JSON path, a dashboard archive path, and a
-zero-based starting circuit number (0-7).
+The C SDL action base reads circuits from your original `GPEGA.EXE` and uses
+`bin\Data\CAR1.PES` for the dashboard. Put `GPEGA.EXE` in `bin\Data`, build
+with `mingw32-make`, then run `bin\GrandPrix-SDL.exe` from the project
+directory. Alternatively, pass the original executable path as the first
+argument; further optional arguments are the dashboard archive, a zero-based
+starting circuit number (0-7), physics JSON, and the track-object archive.
+Track JSON is not used by the game.
 
 Use Up/Down to accelerate or brake and Left/Right to turn the car. Steering
 controls the car's heading and direction; it no longer strafes or automatically
@@ -19,24 +21,34 @@ window title shows the current speed and lap. The sprite inspection utility is
 built as `bin\gpc_assets_demo.exe`.
 
 The decoded lap includes every entry in the track index; position 20 is the
-starting position, not the beginning of a shorter lap. The road renderer still
-uses prototype geometry, so its apparent scale and the physics have not yet
-been verified against the original executable.
+starting position, not the beginning of a shorter lap. The original advances
+through the first padding position before wrapping and counts the lap 33 steps
+later. At one step per tick, the first lap therefore takes index length + 14
+steps and subsequent laps take index length + 1. The port follows this logic.
+The road depth, width, steering pan, and curve offsets follow the original
+executable's road-relative projection; fractional positions are interpolated.
+Scenery placement has not been verified.
 The shipped track indices, minimaps, and physics tables match the available
 GPEGA.EXE; the per-tick physics port remains incomplete. In particular, the
-renderer is not a port of the original road projection, and other cars,
-collisions, and some game states are not implemented.
+renderer does not reproduce the original scanline drawing, curve, elevation, or
+sprite algorithms, and other cars, collisions, and some game states are not
+implemented.
 The physics JSON angle lookup has 129 entries, including the original byte used
 for the signed angle -128.
 
 The standalone regressions can be built with the same C compiler used for the
-game. The physics test needs a local copy of the original executable:
+game. The physics, original-track, and projection tests need a local copy of
+the original executable:
 
 ```text
 gcc -std=c99 -Wall -Wextra tests\track_lap_test.c src\gpc_render.c src\gpc_exe.c src\gpc_assets.c -lm -o track_lap_test.exe
 gcc -std=c99 -Wall -Wextra tests\physics_test.c src\gpc_physics.c src\gpc_exe.c src\gpc_assets.c -lm -o physics_test.exe
+gcc -std=c99 -Wall -Wextra tests\original_track_test.c src\gpc_physics.c src\gpc_exe.c src\gpc_assets.c -lm -o original_track_test.exe
+gcc -std=c99 -Wall -Wextra tests\original_projection_test.c src\gpc_render.c src\gpc_exe.c src\gpc_assets.c -lm -o original_projection_test.exe
 track_lap_test.exe
 physics_test.exe C:\path\to\GPEGA.EXE
+original_track_test.exe C:\path\to\GPEGA.EXE
+original_projection_test.exe C:\path\to\GPEGA.EXE
 ```
 
 # Proof of concept

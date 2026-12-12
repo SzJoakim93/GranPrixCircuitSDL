@@ -177,9 +177,13 @@ int gpc_exe_load(const char *exe_path, GpcExeData *out)
                    ? rd16(im.data + ds + DS_MINIMAP_PTRS + 2 * (r + 1)) : (gpc_u16)DS_TRACK_AB;
         gpc_u16 np = rd16(im.data + ds + DS_RACE_NAMES + 2 * r);
 
-        cstr_at(&im, ds, np, t->name, sizeof(t->name));
-
-        if (b <= a || ds + b > im.size || pe <= pm) { gpc_exe_free(out); gpc_buffer_free(&im); return GPC_ERR_BADFORMAT; }
+        if (cstr_at(&im, ds, np, t->name, sizeof(t->name)) == 0 ||
+            b <= a || b - a <= GPC_TRACK_START || ds + b > im.size ||
+            pe <= pm || ds + pe > im.size || ((pe - pm) & 1) != 0) {
+            gpc_exe_free(out);
+            gpc_buffer_free(&im);
+            return GPC_ERR_BADFORMAT;
+        }
         t->length = b - a;
         t->index = (gpc_u8 *)malloc((size_t)t->length);
         t->minimap_points = (pe - pm) / 2;

@@ -28,6 +28,11 @@
 #define DRAW_AHEAD 46
 #define RACE_LAPS 3
 #define WINDOW_SCALE 2
+#ifdef _WIN32
+#define PATH_SEP "\\"
+#else
+#define PATH_SEP "/"
+#endif
 
 static int file_exists(const char *path)
 {
@@ -107,29 +112,6 @@ static int integer_field(const char *object, const char *end,
     return 1;
 }
 
-static int string_field(const char *object, const char *end, const char *key,
-                        char *value, size_t capacity)
-{
-    const char *p = field_value(object, end, key);
-    const char *close;
-    size_t n;
-
-    if (!p) return 0;
-    while (p < end && (*p == ' ' || *p == '\t' || *p == '\r' || *p == '\n')) p++;
-    if (p >= end || *p != '"') return 0;
-    close = ++p;
-    while (close < end && *close != '"') {
-        if (*close == '\\') return 0;
-        close++;
-    }
-    if (close >= end) return 0;
-    n = (size_t)(close - p);
-    if (n == 0 || n >= capacity) return 0;
-    memcpy(value, p, n);
-    value[n] = '\0';
-    return 1;
-}
-
 static int integer_array(const char *p, const char *end, int *values,
                          int capacity, int *count)
 {
@@ -154,94 +136,6 @@ static int integer_array(const char *p, const char *end, int *values,
         values[n++] = (int)v;
         p = tail;
     }
-}
-
-/* Read the compact schema emitted by gpc_tracks --json. */
-static int load_tracks_json(const char *path, GpcExeData *data)
-{
-    size_t length;
-    char *json = read_text_file(path, &length);
-    const char *end, *p;
-    int piece_count = 0, race_count = 0;
-    int rc = GPC_ERR_BADFORMAT;
-
-    memset(data, 0, sizeof(*data));
-    if (!json) return GPC_ERR_IO;
-    end = json + length;
-    p = field_value(json, end, "pieces");
-    if (!p) goto done;
-    while (p < end && (*p == ' ' || *p == '\t' || *p == '\r' || *p == '\n')) p++;
-    if (p >= end || *p++ != '[') goto done;
-    while (p < end) {
-        const char *object_end;
-        int curve, type, flags;
-
-        while (p < end && (*p == ' ' || *p == '\t' || *p == '\r' ||
-                           *p == '\n' || *p == ',')) p++;
-        if (p < end && *p == ']') break;
-        if (p >= end || *p != '{' || piece_count >= GPC_PIECES) goto done;
-        object_end = strchr(p, '}');
-        if (!object_end || object_end >= end ||
-            !integer_field(p, object_end, "curve", &curve) ||
-            !integer_field(p, object_end, "type", &type) ||
-            !integer_field(p, object_end, "flags", &flags) ||
-            curve < -128 || curve > 127 || type < 0 || type > 255 ||
-            flags < 0 || flags > 255) goto done;
-        data->piece[piece_count].curve = curve;
-        data->piece[piece_count].type = (gpc_u8)type;
-        data->piece[piece_count].flags = (gpc_u8)flags;
-        piece_count++;
-        p = object_end + 1;
-    }
-    if (piece_count != GPC_PIECES) goto done;
-
-    p = field_value(json, end, "tracks");
-    if (!p) goto done;
-    while (p < end && (*p == ' ' || *p == '\t' || *p == '\r' || *p == '\n')) p++;
-    if (p >= end || *p++ != '[') goto done;
-    while (p < end) {
-        const char *object_end, *index_value;
-        int indices[8192];
-        int count, i;
-        GpcRaceTrack *race;
-
-        while (p < end && (*p == ' ' || *p == '\t' || *p == '\r' ||
-                           *p == '\n' || *p == ',')) p++;
-        if (p < end && *p == ']') break;
-        if (p >= end || *p != '{' || race_count >= GPC_RACES) goto done;
-        object_end = strchr(p, '}');
-        if (!object_end || object_end >= end) goto done;
-        race = &data->race[race_count];
-        if (!string_field(p, object_end, "name", race->name, sizeof(race->name)))
-            goto done;
-        index_value = field_value(p, object_end, "index");
-        if (!index_value ||
-            !integer_array(index_value, object_end, indices,
-                          (int)(sizeof(indices) / sizeof(indices[0])), &count) ||
-            count <= GPC_TRACK_START) goto done;
-        race->index = (gpc_u8 *)malloc((size_t)count);
-        if (!race->index) {
-            rc = GPC_ERR_NOMEM;
-            goto done;
-        }
-        race->length = count;
-        for (i = 0; i < count; i++) {
-            if (indices[i] < 0 || indices[i] >= piece_count) goto done;
-            race->index[i] = (gpc_u8)indices[i];
-        }
-        race_count++;
-        p = object_end + 1;
-    }
-    if (race_count != GPC_RACES) goto done;
-
-    /* The JSON stores the same curve increment that the EXE decoder uses. */
-    data->ds_paragraph = 0;
-    rc = GPC_OK;
-
-done:
-    if (rc != GPC_OK) gpc_exe_free(data);
-    free(json);
-    return rc;
 }
 
 static int build_race_track(GpcTrack *track, const GpcExeData *data, int race,
@@ -324,44 +218,40 @@ done:
 /* What the renderer needs from the car, so that two ticks can be blended. */
 typedef struct CarView {
     double dist;     /* position in pieces from the start of the ring */
-    double lat;      /* lateral offset, 1.0 = road edge, positive = right */
-    double yaw;      /* radians relative to the road, positive = right */
+    double lateral;  /* original [5ED2], positive = left */
+    double heading;  /* original [5FDA], positive = left */
 } CarView;
 
 static CarView make_view(const GpcCar *car, const GpcRaceTrack *race)
 {
     CarView v;
+    int heading = car->heading & 0xFFFF;
     v.dist = gpc_car_distance(car, race) + (double)GPC_TRACK_START;
-    v.lat = gpc_car_lateral_right(car);
-    v.yaw = gpc_car_yaw_right(car);
+    v.lateral = car->lateral;
+    v.heading = heading >= 0x8000 ? heading - 0x10000 : heading;
     return v;
 }
 
 static CarView lerp_view(const CarView *a, const CarView *b, double t)
 {
     CarView v;
+    double turn = b->heading - a->heading;
+    if (turn > 32768.0) turn -= 65536.0;
+    if (turn < -32768.0) turn += 65536.0;
     v.dist = a->dist + (b->dist - a->dist) * t;
-    v.lat = a->lat + (b->lat - a->lat) * t;
-    v.yaw = a->yaw + (b->yaw - a->yaw) * t;
+    v.lateral = a->lateral + (b->lateral - a->lateral) * t;
+    v.heading = a->heading + turn * t;
     return v;
 }
 
-/* Camera on the road centre line, moved sideways by the lateral offset and
- * turned by the car's yaw against the road. */
 static GpcCamera view_camera(const GpcTrack *track, const CarView *v, int *segment)
 {
-    GpcCamera cam = gpc_camera_on_track(track, v->dist);
     int k = (int)floor(v->dist);
-    const GpcSeg *s;
 
     if (k < 1) k = 1;
     if (k > track->count - 2) k = track->count - 2;
-    s = &track->seg[k + 1];                    /* its off vector points to the right */
-    cam.x += s->off_x * v->lat;
-    cam.z += s->off_z * v->lat;
-    cam.rot_y -= v->yaw;
     *segment = k;
-    return cam;
+    return gpc_camera_on_road(track, v->dist, v->lateral, v->heading);
 }
 
 static void new_race(GpcCar *car, const GpcPhysTables *phys, const GpcRaceTrack *race,
@@ -433,7 +323,7 @@ static void render_frame(SDL_Surface *window, const gpc_u8 *frame,
     SDL_Flip(window);
 }
 
-static int start_game(const char *track_path, const char *dashboard_path,
+static int start_game(const char *exe_path, const char *dashboard_path,
                       const char *physics_path, const char *objects_path,
                       int race_index)
 {
@@ -449,15 +339,17 @@ static int start_game(const char *track_path, const char *dashboard_path,
     static gpc_u8 frame[GPC_SCREEN_W * GPC_SCREEN_H];
     SDL_Surface *window;
     Uint32 ega[16];
-    int i, running = 1, automatic = 1, respawn_ticks = 0;
+    int i, rc, running = 1, automatic = 1, respawn_ticks = 0;
     double accum = 0.0;
     CarView prev_view, cur_view;
     Uint32 previous_tick, caption_tick;
     const double tick_seconds = 1.0 / (double)GPC_PHYS_HZ;
 
     memset(&dashboard_data, 0, sizeof(dashboard_data));
-    if (load_tracks_json(track_path, &exe) != GPC_OK) {
-        fprintf(stderr, "cannot load track data from %s\n", track_path);
+    rc = gpc_exe_load(exe_path, &exe);
+    if (rc != GPC_OK) {
+        fprintf(stderr, "cannot load track data from %s (error %d); "
+                        "provide the original GPEGA.EXE\n", exe_path, rc);
         return 1;
     }
     if (load_physics_json(physics_path, &phys) != GPC_OK) {
@@ -607,9 +499,6 @@ static int start_game(const char *track_path, const char *dashboard_path,
 
         view = lerp_view(&prev_view, &cur_view, accum / tick_seconds);
         camera = view_camera(&track, &view, &segment);
-        camera.y = 50.0;
-        camera.rot_x = -0.29;
-
         memset(frame, 0, sizeof(frame));
         gpc_canvas_init(&canvas, frame, GPC_SCREEN_W, GPC_SCREEN_W, GPC_SCREEN_H);
         gpc_draw_background(&canvas, GPC_C_CYAN_LT, GPC_C_GREEN);
@@ -655,25 +544,25 @@ static int start_game(const char *track_path, const char *dashboard_path,
 
 int main(int argc, char **argv)
 {
-    const char *tracks_path, *dashboard_path, *physics_path, *objects_path;
+    const char *exe_path, *dashboard_path, *physics_path, *objects_path;
     int race = 0;
 
     if (argc > 6) {
-        fprintf(stderr, "usage: %s [tracks.json] [CAR1.PES] [race 0-7] [physics.json] [XTRACKA.PES]\n", argv[0]);
+        fprintf(stderr, "usage: %s [GPEGA.EXE] [CAR1.PES] [race 0-7] [physics.json] [XTRACKA.PES]\n", argv[0]);
         return 2;
     }
-    tracks_path = choose_path(argc > 1 ? argv[1] : NULL,
-                              "FileFormat\\tracks.json",
-                              "..\\FileFormat\\tracks.json", "tracks.json");
+    exe_path = choose_path(argc > 1 ? argv[1] : NULL,
+                           "bin" PATH_SEP "Data" PATH_SEP "GPEGA.EXE",
+                           "Data" PATH_SEP "GPEGA.EXE", "GPEGA.EXE");
     dashboard_path = choose_path(argc > 2 ? argv[2] : NULL,
-                                 "bin\\Data\\CAR1.PES",
-                                 "Data\\CAR1.PES", "CAR1.PES");
+                                 "bin" PATH_SEP "Data" PATH_SEP "CAR1.PES",
+                                 "Data" PATH_SEP "CAR1.PES", "CAR1.PES");
     physics_path = choose_path(argc > 4 ? argv[4] : NULL,
-                               "FileFormat\\physics.json",
-                               "..\\FileFormat\\physics.json", "physics.json");
+                               "FileFormat" PATH_SEP "physics.json",
+                               ".." PATH_SEP "FileFormat" PATH_SEP "physics.json", "physics.json");
     objects_path = choose_path(argc > 5 ? argv[5] : NULL,
-                               "bin\\Data\\XTRACKA.PES",
-                               "Data\\XTRACKA.PES", "XTRACKA.PES");
+                               "bin" PATH_SEP "Data" PATH_SEP "XTRACKA.PES",
+                               "Data" PATH_SEP "XTRACKA.PES", "XTRACKA.PES");
     if (argc > 3) {
         char *tail;
         long value = strtol(argv[3], &tail, 10);
@@ -683,5 +572,5 @@ int main(int argc, char **argv)
         }
         race = (int)value;
     }
-    return start_game(tracks_path, dashboard_path, physics_path, objects_path, race);
+    return start_game(exe_path, dashboard_path, physics_path, objects_path, race);
 }

@@ -25,6 +25,7 @@ Grand Prix Circuit SDL is an SDL port of **Grand Prix Circuit** by Accolade Inc 
 
 Before running the game, copy the following asset files from the original game into the `Data` folder:
 
+* `GPEGA.EXE` (used to load track data)
 * `*.STM` files
 * `*.PCS` files
 * `*.PES` files
@@ -37,6 +38,9 @@ Then start the game:
 
 * **Windows:** Run `GrandPrix-SDL.exe`
 * **Linux:** Run `./GrandPrix-SDL`
+
+Alternatively, pass the path to your original `GPEGA.EXE` as the first argument.
+The game still uses `FileFormat/physics.json` for its physics tables.
 
 ### Controls
 

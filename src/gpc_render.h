@@ -1,21 +1,16 @@
 /*
- * gpc_render.h - pseudo-3D road renderer (C port of the project's index.html)
+ * gpc_render.h - pseudo-3D road renderer
  *
  * C89, no SDL dependency.  Draws into an 8-bit canvas of EGA colour indices
  * (0..15); the caller maps them to a palette (gpc_ega_palette) and blits.
  *
- * Geometry model = the JavaScript prototype: the track is a list of
- * segments (position + heading + slope), each rendered as flat quads that are
- * transformed into camera space, clipped against the near plane, projected
- * and rasterised as horizontal spans.
+ * Gameplay uses the original road-relative projection (gpc_camera_on_road);
+ * world cameras remain for demos. Elevations and scenery are not exact ports.
  *
  * Resolution: the original game renders 320x200 and keeps the 3D view above
  * the dashboard (clip bottom = 111, verified in the original code, 1000:4ce8).
- * The JS prototype is 640x400, i.e. exactly 2x, so FOV and CY are halved here
- * (FOV 400 -> 200, CY 0.65*400 -> 130) and the picture is identical.
- *
- * Uses double precision for now (parity with the JS version).  The original
- * engine is integer/table based; converting to fixed point is a later step.
+ * The original engine is integer/table based; this renderer interpolates the
+ * depth table in double precision for smooth movement.
  */
 #ifndef GPC_RENDER_H
 #define GPC_RENDER_H
@@ -30,7 +25,7 @@ extern "C" {
 #define GPC_SCREEN_W   320
 #define GPC_SCREEN_H   200
 #define GPC_VIEW_H     111     /* 3D viewport height = dashboard top       */
-#define GPC_HORIZON_Y   73     /* ground starts here (JS: 146 / 2)         */
+#define GPC_HORIZON_Y   72     /* original road horizon                    */
 
 /* EGA colour indices used by the renderer */
 enum {
@@ -74,9 +69,18 @@ int  gpc_track_from_race(GpcTrack *t, const GpcExeData *d, int race);
 int  gpc_piece_has_shakers(const GpcPiece *p);
 
 /* ---- camera ---- */
+#define GPC_ROAD_SLOTS 39      /* original draws 39 pieces beyond the car   */
+
 typedef struct GpcCamera {
     double x, y, z;
     double rot_y, rot_x;       /* rot_y = -heading when facing along a segment */
+    /* Set only by gpc_camera_on_road (original road-relative projection). */
+    const GpcTrack *road;
+    double road_pos;
+    int road_count;
+    double road_p[GPC_ROAD_SLOTS + 3];
+    double road_x[GPC_ROAD_SLOTS + 3];
+    double road_sin[GPC_ROAD_SLOTS + 3];
 } GpcCamera;
 
 /* ---- canvas ---- */
@@ -107,6 +111,12 @@ void gpc_draw_tunnel_range(GpcCanvas *c, const GpcTrack *t, const GpcCamera *cam
  * (>= 1), looking along the direction of travel. */
 GpcCamera gpc_camera_on_track(const GpcTrack *t, double pos);
 
+/* Original road-relative camera (1000:FFC8).  `pos` is as above; `lateral`
+ * [5ED2] and `heading` [5FDA] use the physics units, positive = left.  Steering
+ * pans the road without rotating the depth rows; curves accumulate per piece. */
+GpcCamera gpc_camera_on_road(const GpcTrack *t, double pos, double lateral,
+                             double heading);
+
 
 /* ---- hooks for objects standing in the world (signs, gantry, ...) ---- */
 
@@ -119,7 +129,7 @@ void gpc_draw_road_range_hook(GpcCanvas *c, const GpcTrack *t, const GpcCamera *
                               int first, int last, GpcSegmentHook hook, void *user);
 
 /* Project a world point.  Returns 1 and fills sx, sy (screen pixels) and depth
- * (distance along the view axis) when the point is in front of the near plane. */
+ * (distance along the view axis) when the point is inside the depth range. */
 int  gpc_project_point(const GpcCamera *cam, const double p[3],
                        double *sx, double *sy, double *depth);
 

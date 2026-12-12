@@ -1,6 +1,7 @@
 # GPC reverse-engineering notes – Step 2 (3D rendering)
 
-Status: architecture located, **not yet decoded**. Everything below was read from
+Status: architecture and straight-road projection tables located; curves and
+scenery are not yet fully decoded. Everything below was read from
 the Ghidra decompilation of the DOS executable. Addresses are `1000:xxxx`
 (Ghidra names in brackets). `DS:` addresses are the raw offsets the code uses
 (Ghidra's data view does not map them cleanly, so they could not be looked up
@@ -49,18 +50,35 @@ car, chosen by distance.
 Sprite blitters (all 2D, same 16-byte shape header):
     8d1e AND/mask   bba2 OR/image   a6d0 replace
 
+## Straight-road projection
+
+The road setup routine at unpacked image offset `0xFFC8` uses the road position
+at `DS:5EBE` and builds projected road positions. `DS:742C` is a table of
+16-bit screen rows: entries 1 through 40 correspond to the car's current piece
+and the next 39 pieces. The first rows are 111, 104, 99, 95, 92; the last is
+72. The half-width table at `DS:04C0`, indexed by screen row, gives
+`6 * (row - 70)` pixels for these rows (246 at row 111, 12 at row 72).
+The horizontal center of a straight road is x=160.
+
+The SDL renderer uses these depth and width values instead of the
+JavaScript-derived field of view and camera pitch. Gameplay uses the original
+road-relative construction at `0xFFF3`: `X[0]` is lateral `DS:5ED2`, the angle
+starts at heading `DS:5FDA`, each piece adds `curve * 64` (clamped to
+`+-0x5800`), and `X[n] = X[n-1] + sin(angle) * DS:0500[n]`. The angle's high
+byte indexes the degree sine table at `DS:5D52`. The screen centre is
+`160 + X * DS:0560[row] / 65536`; `DS:0560[row] * (depth + 1347)` is
+approximately 19,404,000 for the drawn slots, so steering pans the vanishing
+point without bending a straight road. The port interpolates fractional
+positions and uses continuous sine; hills, scenery placement, and the DOS
+scanline/sprite drawing are still not exact ports.
+
 ## Still unknown / needed to implement Step 2
 
-1. **Track geometry files.** The loader builds file names at run time
-   (buffers at DS:9112..9134), so no track file name appears in the strings.
-   I need the game directory listing and the non-image files (anything that is
-   not .PES/.PCS/.STM), plus the track name table near DS:005A.
-2. How the per-strip road edge positions (the x values passed in AX to 4a4f) are
+1. How the per-strip road edge positions (the x values passed in AX to 4a4f) are
    derived from the track curvature/height data. These come from register
    arguments the decompiler hides; the next step is to read the disassembly of
    5c61 and the routines feeding it (4b76, 4380, 470f, 4631, 4303, 43f5, 422f).
-3. The track data structure itself (segment list: curve, slope, type byte at
-   DS:74D2, flags at DS:747E) and how it is copied into those per-strip arrays
-   as the car advances (DS:066C/066E, DS:5EBE look like position counters).
-4. The CGA path: the same renderer has a non-EGA branch (DS check on the video
+2. Hills, tunnel profiles, and how the decoded track pieces feed the per-strip
+   arrays (including DS:74D2 and DS:747E).
+3. The CGA path: the same renderer has a non-EGA branch (DS check on the video
    segment); not analysed.
