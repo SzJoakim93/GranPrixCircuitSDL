@@ -148,10 +148,11 @@ typedef struct GpcCar {
     int sound_skid;                    /* [80F6]-like flags for audio         */
 } GpcCar;
 
-/* Put the car on the grid: piece GPC_TRACK_START, neutral, idle rpm. */
-void gpc_car_reset(GpcCar *c, const GpcPhysTables *t, int laps_total);
+/* Grid at idle: first gear for automatic, neutral for manual transmission. */
+void gpc_car_reset(GpcCar *c, const GpcPhysTables *t, int laps_total,
+                    int automatic);
 
-/* Put the car back on the road centre after a crash / retirement. */
+/* Respawn at road centre with the selected transmission's starting gear. */
 void gpc_car_respawn(GpcCar *c, const GpcPhysTables *t);
 
 /* One 10 Hz game tick.  race = decoded circuit (piece indices). */

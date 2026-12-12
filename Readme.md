@@ -41,6 +41,9 @@ Then start the game:
 
 Alternatively, pass the path to your original `GPEGA.EXE` as the first argument.
 The game still uses `FileFormat/physics.json` for its physics tables.
+Automatic transmission starts in first gear; manual transmission starts in
+neutral. Press G to toggle transmission, Space/X to shift up, and Enter/Z to
+shift down. Restart and crash respawn restore the selected starting gear.
 
 ### Controls
 

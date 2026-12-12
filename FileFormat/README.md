@@ -20,6 +20,13 @@ follows bends. Press 1-8 to change circuit, R to restart, and Esc to quit. The
 window title shows the current speed and lap. The sprite inspection utility is
 built as `bin\gpc_assets_demo.exe`.
 
+Automatic transmission starts in first gear at idle, matching the original
+race initialization (`1000:02C3`), rather than revving in neutral before launch.
+Manual transmission starts in neutral; Space/X shifts up, Enter/Z shifts down,
+and G toggles automatic transmission. Restart and respawn use the selected
+transmission's starting gear. Physics still runs at the original 10 Hz, with
+display interpolation between ticks.
+
 The decoded lap includes every entry in the track index; position 20 is the
 starting position, not the beginning of a shorter lap. The original advances
 through the first padding position before wrapping and counts the lap 33 steps
@@ -27,6 +34,8 @@ later. At one step per tick, the first lap therefore takes index length + 14
 steps and subsequent laps take index length + 1. The port follows this logic.
 The road depth, width, steering pan, and curve offsets follow the original
 executable's road-relative projection; fractional positions are interpolated.
+The departing piece's curve contribution fades with its remaining length,
+avoiding horizontal jumps at piece boundaries when driving through corners.
 Scenery placement has not been verified.
 The shipped track indices, minimaps, and physics tables match the available
 GPEGA.EXE; the per-tick physics port remains incomplete. In particular, the
@@ -38,7 +47,9 @@ for the signed angle -128.
 
 The standalone regressions can be built with the same C compiler used for the
 game. The physics, original-track, and projection tests need a local copy of
-the original executable:
+the original executable. They cover first-gear launch acceleration, manual
+neutral and respawn, lap timing, the original projection tables, and continuity
+through left/right curve boundaries:
 
 ```text
 gcc -std=c99 -Wall -Wextra tests\track_lap_test.c src\gpc_render.c src\gpc_exe.c src\gpc_assets.c -lm -o track_lap_test.exe

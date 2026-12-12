@@ -559,7 +559,8 @@ GpcCamera gpc_camera_on_road(const GpcTrack *t, double pos, double lateral,
         double p = (double)n - f;
         if (p > GPC_ROAD_SLOTS) p = GPC_ROAD_SLOTS;
         /* 1000:1021A adds curve * 64; DS:5D52 is a sine table in degrees. */
-        angle += road_curve(t, first + n) * 64.0;
+        /* Fade the departing piece's turn out with its remaining length. */
+        angle += road_curve(t, first + n) * 64.0 * (n == 1 ? 1.0 - f : 1.0);
         if (angle > ROAD_ANGLE_LIMIT) angle = ROAD_ANGLE_LIMIT;
         if (angle < -ROAD_ANGLE_LIMIT) angle = -ROAD_ANGLE_LIMIT;
         c.road_p[n] = p;
@@ -571,6 +572,17 @@ GpcCamera gpc_camera_on_road(const GpcTrack *t, double pos, double lateral,
     }
     c.road_count = n;
     return c;
+}
+
+double gpc_road_turn(const GpcTrack *t, double pos)
+{
+    int k = (int)floor(pos);
+
+    if (t->count < 2) return 0.0;
+    if (k < 0) k = 0;
+    if (k > t->count - 2) k = t->count - 2;
+    return (floor(t->seg[k].heading / GPC_CURVE_UNIT_RAD + 0.5) +
+            road_curve(t, k + 1) * (pos - (double)k)) * 64.0;
 }
 
 /* ------------------------------------------------------------------ */

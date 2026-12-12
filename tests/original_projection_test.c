@@ -127,6 +127,38 @@ static int test_road_view(const gpc_u8 *ds)
         return 1;
     }
     gpc_track_free(&track);
+
+    if (!build_test_track(&track, 1)) return 1;
+    for (i = 6; i <= 35; i++) {
+        int ahead;
+        GpcCamera before = gpc_camera_on_road(&track, i - 1e-6, 100, 0x0a00);
+        GpcCamera after = gpc_camera_on_road(&track, i + 1e-6, 100, 0x0a00);
+        for (ahead = 2; ahead <= 20; ahead += 6) {
+            if (!project_slot(&before, &track, i + ahead, &x[0], &y[0]) ||
+                !project_slot(&after, &track, i + ahead, &x[1], &y[1]) ||
+                fabs(x[1] - x[0]) > 0.001 || fabs(y[1] - y[0]) > 0.001) {
+                fprintf(stderr, "curve projection jumps at piece %d: %.3f pixels\n",
+                        i, x[1] - x[0]);
+                gpc_track_free(&track);
+                return 1;
+            }
+        }
+    }
+    for (i = 6; i <= 35; i++) {
+        /* Fixed absolute heading: the departing piece's direction must not
+         * rotate while the car crosses it, however many steps a tick takes. */
+        double w = 0x0a00 - gpc_road_turn(&track, i);
+        GpcCamera a = gpc_camera_on_road(&track, i + 0.1, 100,
+                                         w + gpc_road_turn(&track, i + 0.1));
+        GpcCamera b = gpc_camera_on_road(&track, i + 0.9, 100,
+                                         w + gpc_road_turn(&track, i + 0.9));
+        if (fabs(a.road_sin[1] - b.road_sin[1]) > 1e-9) {
+            fprintf(stderr, "road view rotates within piece %d\n", i);
+            gpc_track_free(&track);
+            return 1;
+        }
+    }
+    gpc_track_free(&track);
     return 0;
 }
 

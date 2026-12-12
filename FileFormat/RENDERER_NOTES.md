@@ -72,6 +72,17 @@ point without bending a straight road. The port interpolates fractional
 positions and uses continuous sine; hills, scenery placement, and the DOS
 scanline/sprite drawing are still not exact ports.
 
+For fractional movement, the first visible piece contributes
+`curve * 64 * (1 - fraction)` to the angle. Adding its full turn even while its
+remaining depth approaches zero caused a horizontal jump each time the car
+crossed a piece boundary. The fractional contribution tends to zero there,
+so a fixed point ahead projects continuously across both left and right bends.
+Physics adds each departed piece's whole curve to `[5FDA]` per step, while a
+tick covers a fractional distance. The view therefore interpolates
+`heading - gpc_road_turn(pos)` between ticks and adds the fractional turn back,
+so curve steps are not spread over the tick as a 10 Hz wobble.
+Integer-position projection remains unchanged.
+
 ## Still unknown / needed to implement Step 2
 
 1. How the per-strip road edge positions (the x values passed in AX to 4a4f) are

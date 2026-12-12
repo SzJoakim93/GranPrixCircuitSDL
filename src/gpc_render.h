@@ -117,6 +117,12 @@ GpcCamera gpc_camera_on_track(const GpcTrack *t, double pos);
 GpcCamera gpc_camera_on_road(const GpcTrack *t, double pos, double lateral,
                              double heading);
 
+/* Heading units the road has turned by `pos` (curve * 64 per completed piece,
+ * plus the current piece's share of its curve).  Interpolate
+ * heading - gpc_road_turn(pos) between ticks: physics applies whole-piece
+ * curve steps, while gpc_camera_on_road fades them in by distance. */
+double gpc_road_turn(const GpcTrack *t, double pos);
+
 
 /* ---- hooks for objects standing in the world (signs, gantry, ...) ---- */
 

@@ -219,16 +219,18 @@ done:
 typedef struct CarView {
     double dist;     /* position in pieces from the start of the ring */
     double lateral;  /* original [5ED2], positive = left */
-    double heading;  /* original [5FDA], positive = left */
+    double heading;  /* original [5FDA] minus gpc_road_turn(dist), positive = left */
 } CarView;
 
-static CarView make_view(const GpcCar *car, const GpcRaceTrack *race)
+static CarView make_view(const GpcCar *car, const GpcRaceTrack *race,
+                         const GpcTrack *track)
 {
     CarView v;
     int heading = car->heading & 0xFFFF;
     v.dist = gpc_car_distance(car, race) + (double)GPC_TRACK_START;
     v.lateral = car->lateral;
-    v.heading = heading >= 0x8000 ? heading - 0x10000 : heading;
+    v.heading = (heading >= 0x8000 ? heading - 0x10000 : heading) -
+                gpc_road_turn(track, floor(v.dist));
     return v;
 }
 
@@ -247,19 +249,20 @@ static CarView lerp_view(const CarView *a, const CarView *b, double t)
 static GpcCamera view_camera(const GpcTrack *track, const CarView *v, int *segment)
 {
     int k = (int)floor(v->dist);
+    double heading = fmod(v->heading + gpc_road_turn(track, v->dist) + 32768.0, 65536.0);
 
+    if (heading < 0.0) heading += 65536.0;
     if (k < 1) k = 1;
     if (k > track->count - 2) k = track->count - 2;
     *segment = k;
-    return gpc_camera_on_road(track, v->dist, v->lateral, v->heading);
+    return gpc_camera_on_road(track, v->dist, v->lateral, heading - 32768.0);
 }
 
 static void new_race(GpcCar *car, const GpcPhysTables *phys, const GpcRaceTrack *race,
-                     int automatic, CarView *prev, CarView *cur)
+                     const GpcTrack *track, int automatic, CarView *prev, CarView *cur)
 {
-    gpc_car_reset(car, phys, RACE_LAPS);
-    car->automatic = automatic;
-    *cur = make_view(car, race);
+    gpc_car_reset(car, phys, RACE_LAPS, automatic);
+    *cur = make_view(car, race, track);
     *prev = *cur;
 }
 
@@ -375,7 +378,7 @@ static int start_game(const char *exe_path, const char *dashboard_path,
         gpc_exe_free(&exe);
         return 1;
     }
-    new_race(&car, &phys, &exe.race[race_index], automatic, &prev_view, &cur_view);
+    new_race(&car, &phys, &exe.race[race_index], &track, automatic, &prev_view, &cur_view);
     if (gpc_objects_load(&objects, objects_path) != GPC_OK) {
         fprintf(stderr, "cannot load board sprites from %s (running without track objects)\n",
                 objects_path);
@@ -435,7 +438,7 @@ static int start_game(const char *exe_path, const char *dashboard_path,
                     automatic = !automatic;
                     car.automatic = automatic;
                 } else if (key == SDLK_r) {
-                    new_race(&car, &phys, &exe.race[race_index], automatic,
+                    new_race(&car, &phys, &exe.race[race_index], &track, automatic,
                              &prev_view, &cur_view);
                     accum = 0.0;
                     respawn_ticks = 0;
@@ -450,7 +453,7 @@ static int start_game(const char *exe_path, const char *dashboard_path,
                         track = next;
                         race_index = selected;
                         object_ctx.race = &exe.race[race_index];
-                        new_race(&car, &phys, &exe.race[race_index], automatic,
+                        new_race(&car, &phys, &exe.race[race_index], &track, automatic,
                                  &prev_view, &cur_view);
                         accum = 0.0;
                         respawn_ticks = 0;
@@ -481,7 +484,7 @@ static int start_game(const char *exe_path, const char *dashboard_path,
         while (accum >= tick_seconds && steps < 5) {
             prev_view = cur_view;
             gpc_car_tick(&car, &phys, &exe.race[race_index], &input);
-            cur_view = make_view(&car, &exe.race[race_index]);
+            cur_view = make_view(&car, &exe.race[race_index], &track);
             accum -= tick_seconds;
             steps++;
 
@@ -490,7 +493,7 @@ static int start_game(const char *exe_path, const char *dashboard_path,
                 if (respawn_ticks == 0) respawn_ticks = 2 * GPC_PHYS_HZ;
                 if (--respawn_ticks == 0) {
                     gpc_car_respawn(&car, &phys);
-                    cur_view = make_view(&car, &exe.race[race_index]);
+                    cur_view = make_view(&car, &exe.race[race_index], &track);
                     prev_view = cur_view;
                 }
             }

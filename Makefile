@@ -13,7 +13,7 @@ ASSET_DEMO_SOURCES = src/gpc_assets_demo.c src/gpc_assets.c
 
 all: bin/GrandPrix-SDL.exe bin/gpc_assets_demo.exe
 
-bin/GrandPrix-SDL.exe: $(GAME_SOURCES) src/gpc_render.h src/gpc_assets.h src/gpc_exe.h
+bin/GrandPrix-SDL.exe: $(GAME_SOURCES) src/gpc_render.h src/gpc_physics.h src/gpc_assets.h src/gpc_exe.h
 	$(CC) $(COMPILER_FLAGS) $(GAME_SOURCES) $(LINKER_FLAGS) $(SDL_LIBS) -lm -o $@
 
 bin/gpc_assets_demo.exe: $(ASSET_DEMO_SOURCES) src/gpc_assets.h

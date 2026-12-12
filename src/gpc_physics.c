@@ -130,19 +130,23 @@ static void reset_stats(GpcCar *c, const GpcPhysTables *t)
     c->health = t->health_max;        /* 5ADA */
 }
 
-void gpc_car_reset(GpcCar *c, const GpcPhysTables *t, int laps_total)
+static void reset_gearbox(GpcCar *c, const GpcPhysTables *t)
 {
-    int automatic, skill, damage, engine_on;
+    /* 02C3: automatic starts engaged in first; manual starts in neutral. */
+    c->gear = c->automatic ? 1 : 0;
+    c->ratio = t->ratio[c->gear];
+    c->lever_x = c->lever_tx = t->lever_x[c->gear];
+    c->lever_y = c->lever_ty = t->lever_y[c->gear];
+}
 
-    automatic = 1; skill = 0; damage = 0; engine_on = 1;
+void gpc_car_reset(GpcCar *c, const GpcPhysTables *t, int laps_total,
+                    int automatic)
+{
     memset(c, 0, sizeof(*c));
-    c->automatic = automatic;
-    c->skill = skill;
-    c->damage_rate = damage;
-    c->engine_on = engine_on;
+    c->automatic = automatic != 0;
+    c->engine_on = 1;
     c->rpm = 0x320;                                   /* idle */
-    c->lever_x = c->lever_tx = t->lever_x[0];         /* neutral position */
-    c->lever_y = c->lever_ty = t->lever_y[0];
+    reset_gearbox(c, t);
     c->pos = GPC_TRACK_START;                         /* 0174: A + 0x14 */
     c->lap_number = 1;
     c->lap_countdown = 0xFFFF;
@@ -156,13 +160,10 @@ void gpc_car_respawn(GpcCar *c, const GpcPhysTables *t)
 {
     c->speed = 0;
     c->rpm = 0x320;
-    c->gear = 0;
-    c->ratio = 0;
     c->clutch = 0;
     c->shifting = 0;
     c->shift_lock = 0;
-    c->lever_x = c->lever_tx = t->lever_x[0];
-    c->lever_y = c->lever_ty = t->lever_y[0];
+    reset_gearbox(c, t);
     c->shift_drop = 0;
     c->throttle = 0;
     c->steer_in = 0;

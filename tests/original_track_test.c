@@ -26,7 +26,7 @@ int main(int argc, char **argv)
         GpcCar car;
         int ticks = 0, first;
 
-        gpc_car_reset(&car, &tables, 3);
+        gpc_car_reset(&car, &tables, 3, 0);
         car.automatic = 0;
         while (car.lap_number < 2 && ticks <= race->length + 14) {
             car.speed = 0x8000;
