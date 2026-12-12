@@ -69,6 +69,8 @@ extern "C" {
 #define GPC_PIECES      65
 #define GPC_TRACK_START  0x14        /* first position the game reads        */
 #define GPC_CURVE_UNIT_RAD (6.283185307179586 / 1024.0)
+#define GPC_RPM_NEEDLE_POINTS 222
+#define GPC_WHEEL_DOT_POINTS 60
 
 typedef struct GpcPiece {
     gpc_u8 tag;
@@ -89,6 +91,10 @@ typedef struct GpcExeData {
     GpcPiece     piece[GPC_PIECES];
     GpcRaceTrack race[GPC_RACES];
     int          ds_paragraph;       /* data segment found in the image      */
+    gpc_u16      rpm_needle[GPC_RPM_NEEDLE_POINTS]; /* DS:58A6, packed x/y */
+    gpc_u8       wheel_dot_x[GPC_WHEEL_DOT_POINTS]; /* DS:5DAE */
+    gpc_u8       wheel_dot_y[GPC_WHEEL_DOT_POINTS]; /* DS:5DEA */
+    int          wheel_center_x, wheel_center_y;   /* DS:57A0/57A2 + 13 */
 } GpcExeData;
 
 /* EXEPACK: expand a packed MZ file into its runtime memory image (image[0] is

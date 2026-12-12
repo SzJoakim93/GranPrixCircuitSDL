@@ -295,9 +295,11 @@ void gpc_objects_segment_hook(void *user, GpcCanvas *c, const GpcCamera *cam, in
 
     len = k->race->length;
     p = (seg - 1) % len;
+    if (k->reverse) p = len - 1 - p;
     pc = &k->pieces[k->race->index[p]];
 
     if (pc->type == 5) draw_chequer(c, cam, prv, cur, p);
     if (pc->flags == 4) draw_gantry(c, cam, prv, cur);
-    if ((pc->flags & 8) != 0) draw_sign(k->obj, c, cam, prv, cur, pc->flags);
+    if ((pc->flags & 8) != 0)
+        draw_sign(k->obj, c, cam, prv, cur, pc->flags ^ (k->reverse ? 4 : 0));
 }

@@ -158,7 +158,14 @@ int gpc_exe_load(const char *exe_path, GpcExeData *out)
 
     if (!find_ds(&im, &ds)) { gpc_buffer_free(&im); return GPC_ERR_UNSUPPORTED; }
     out->ds_paragraph = (int)(ds / 16u);
-    if (ds + 0x2100u > im.size) { gpc_buffer_free(&im); return GPC_ERR_TRUNCATED; }
+    if (ds + 0x5e26u > im.size) { gpc_buffer_free(&im); return GPC_ERR_TRUNCATED; }
+
+    for (k = 0; k < GPC_RPM_NEEDLE_POINTS; k++)
+        out->rpm_needle[k] = rd16(im.data + ds + 0x58a6 + 2 * k);
+    memcpy(out->wheel_dot_x, im.data + ds + 0x5dae, GPC_WHEEL_DOT_POINTS);
+    memcpy(out->wheel_dot_y, im.data + ds + 0x5dea, GPC_WHEEL_DOT_POINTS);
+    out->wheel_center_x = rd16(im.data + ds + 0x57a0);
+    out->wheel_center_y = rd16(im.data + ds + 0x57a2) + 13;
 
     for (k = 0; k < GPC_PIECES; k++) {
         const gpc_u8 *e = im.data + ds + DS_PIECES + 4 * k;

@@ -280,6 +280,23 @@ static int road_curve(const GpcTrack *t, int i)
                       GPC_CURVE_UNIT_RAD + 0.5);
 }
 
+int gpc_track_reverse(GpcTrack *out, const GpcTrack *t)
+{
+    int i, rc, pieces = t->count - 1;
+    double heading = 0.0;
+    if (pieces < 1) return GPC_ERR_BADFORMAT;
+    rc = gpc_track_init(out);
+    if (rc != GPC_OK) return rc;
+    for (i = 0; i < pieces + GPC_ROAD_SLOTS + 1; i++) {
+        int src = pieces - i % pieces;
+        heading -= road_curve(t, src) * GPC_CURVE_UNIT_RAD;
+        rc = gpc_track_add_exact(out, heading, 0.0,
+                                 t->seg[src].shakers, t->seg[src].tunnel);
+        if (rc != GPC_OK) { gpc_track_free(out); return rc; }
+    }
+    return GPC_OK;
+}
+
 static int world_to_road(const GpcCamera *cam, V3 w, V3 *out)
 {
     const GpcTrack *t = cam->road;

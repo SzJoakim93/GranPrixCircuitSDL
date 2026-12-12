@@ -82,6 +82,7 @@ typedef struct GpcObjectContext {
     const GpcTrack     *track;    /* ring track: segment i <-> piece (i-1) % length */
     const GpcRaceTrack *race;
     const GpcPiece     *pieces;   /* the 65-entry piece table                       */
+    int reverse;                 /* reverse piece order and board side             */
 } GpcObjectContext;
 
 /* Pass this to gpc_draw_road_range_hook() with a GpcObjectContext as `user`. */

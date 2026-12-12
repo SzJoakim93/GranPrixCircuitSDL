@@ -69,7 +69,7 @@ byte indexes the degree sine table at `DS:5D52`. The screen centre is
 `160 + X * DS:0560[row] / 65536`; `DS:0560[row] * (depth + 1347)` is
 approximately 19,404,000 for the drawn slots, so steering pans the vanishing
 point without bending a straight road. The port interpolates fractional
-positions and uses continuous sine; hills, scenery placement, and the DOS
+positions and uses continuous sine; hills, roadside scenery placement, and the DOS
 scanline/sprite drawing are still not exact ports.
 
 For fractional movement, the first visible piece contributes
@@ -82,6 +82,21 @@ tick covers a fractional distance. The view therefore interpolates
 `heading - gpc_road_turn(pos)` between ticks and adds the fractional turn back,
 so curve steps are not spread over the tick as a 10 Hz wobble.
 Integer-position projection remains unchanged.
+
+## Cockpit and rear view
+
+The cockpit uses the original CAR dashboard and XTRACKA wheel/hand sprites.
+`585B` selects wheel states from the steering high byte and advances one frame
+toward the target. `58BF` positions the rim marker using `DS:5DAE/5DEA` about
+`(DS:57A0, DS:57A2 + 13)`. `5957` indexes packed RPM needle endpoints at
+`DS:58A6` with `rpm >> 6`. `5A3A` draws lost health at `(136,114)`.
+
+Circuit scenery strips are composed into a horizontally wrapping panorama,
+bottom-aligned at the horizon and panned by absolute heading. The rear view
+reverses piece order and curve signs, reverses lateral/heading, and reflects the
+rendered image into the dashboard mirror openings. Track-object indices and
+board sides are reversed as well. Panorama mapping and mirror viewport scaling
+are new SDL implementations, not verified ports of the original scanline code.
 
 ## Still unknown / needed to implement Step 2
 

@@ -67,6 +67,8 @@ int  gpc_track_add_exact(GpcTrack *t, double rot_y, double rot_x, int shakers, i
  */
 int  gpc_track_from_race(GpcTrack *t, const GpcExeData *d, int race);
 int  gpc_piece_has_shakers(const GpcPiece *p);
+/* Reverse the road's pieces/curves, with a wrapped tail for the mirrors. */
+int  gpc_track_reverse(GpcTrack *out, const GpcTrack *t);
 
 /* ---- camera ---- */
 #define GPC_ROAD_SLOTS 39      /* original draws 39 pieces beyond the car   */

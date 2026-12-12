@@ -16,6 +16,7 @@
 #include "gpc_render.h"
 #include "gpc_physics.h"
 #include "gpc_objects.h"
+#include "gpc_cockpit.h"
 
 #include <SDL/SDL.h>
 
@@ -266,35 +267,6 @@ static void new_race(GpcCar *car, const GpcPhysTables *phys, const GpcRaceTrack 
     *prev = *cur;
 }
 
-static int load_dashboard(const char *path, GpcBuffer *archive_data,
-                          GpcShapeHeader *shape, gpc_u8 **pixels)
-{
-    GpcArchive archive;
-    int index, rc;
-    gpc_u32 size;
-
-    *pixels = NULL;
-    rc = gpc_load_packed(path, archive_data);
-    if (rc != GPC_OK) return rc;
-    rc = gpc_archive_open(&archive, archive_data->data, archive_data->size);
-    if (rc != GPC_OK) return rc;
-    index = gpc_archive_find(&archive, "dash");
-    if (index < 0) return index;
-    rc = gpc_shape_parse(shape, gpc_archive_entry_data(&archive, index),
-                         gpc_archive_entry_size(&archive, index), 0);
-    if (rc != GPC_OK) return rc;
-    size = GPC_SHAPE_WIDTH(shape) * GPC_SHAPE_HEIGHT(shape);
-    *pixels = (gpc_u8 *)malloc((size_t)size);
-    if (!*pixels) return GPC_ERR_NOMEM;
-    rc = gpc_shape_to_indexed(shape, gpc_archive_entry_data(&archive, index),
-                              gpc_archive_entry_size(&archive, index), *pixels);
-    if (rc != GPC_OK) {
-        free(*pixels);
-        *pixels = NULL;
-    }
-    return rc;
-}
-
 static void render_frame(SDL_Surface *window, const gpc_u8 *frame,
                          const Uint32 ega[16])
 {
@@ -335,11 +307,10 @@ static int start_game(const char *exe_path, const char *dashboard_path,
     GpcObjects objects;
     GpcObjectContext object_ctx;
     GpcCar car;
-    GpcBuffer dashboard_data;
-    GpcShapeHeader dashboard_shape;
-    GpcTrack track;
-    gpc_u8 *dashboard_pixels = NULL;
+    GpcCockpit cockpit;
+    GpcTrack track, rear_track;
     static gpc_u8 frame[GPC_SCREEN_W * GPC_SCREEN_H];
+    static gpc_u8 rear[GPC_SCREEN_W * GPC_VIEW_H];
     SDL_Surface *window;
     Uint32 ega[16];
     int i, rc, running = 1, automatic = 1, respawn_ticks = 0;
@@ -348,7 +319,6 @@ static int start_game(const char *exe_path, const char *dashboard_path,
     Uint32 previous_tick, caption_tick;
     const double tick_seconds = 1.0 / (double)GPC_PHYS_HZ;
 
-    memset(&dashboard_data, 0, sizeof(dashboard_data));
     rc = gpc_exe_load(exe_path, &exe);
     if (rc != GPC_OK) {
         fprintf(stderr, "cannot load track data from %s (error %d); "
@@ -364,17 +334,20 @@ static int start_game(const char *exe_path, const char *dashboard_path,
     }
     memcpy(phys.piece, exe.piece, sizeof(phys.piece));
     if (race_index < 0 || race_index >= GPC_RACES) race_index = 0;
-    if (load_dashboard(dashboard_path, &dashboard_data, &dashboard_shape,
-                       &dashboard_pixels) != GPC_OK) {
-        fprintf(stderr, "cannot load dashboard from %s\n", dashboard_path);
-        gpc_buffer_free(&dashboard_data);
+    if (gpc_cockpit_load(&cockpit, dashboard_path, objects_path) != GPC_OK) {
         gpc_exe_free(&exe);
         return 1;
     }
     if (build_race_track(&track, &exe, race_index, RACE_LAPS + 2) != GPC_OK) {
         fprintf(stderr, "cannot build circuit %s\n", exe.race[race_index].name);
-        free(dashboard_pixels);
-        gpc_buffer_free(&dashboard_data);
+        gpc_cockpit_free(&cockpit);
+        gpc_exe_free(&exe);
+        return 1;
+    }
+    if (gpc_track_reverse(&rear_track, &track) != GPC_OK) {
+        fprintf(stderr, "cannot build rear-view track\n");
+        gpc_track_free(&track);
+        gpc_cockpit_free(&cockpit);
         gpc_exe_free(&exe);
         return 1;
     }
@@ -388,12 +361,13 @@ static int start_game(const char *exe_path, const char *dashboard_path,
     object_ctx.track = &track;
     object_ctx.race = &exe.race[race_index];
     object_ctx.pieces = exe.piece;
+    object_ctx.reverse = 0;
     if (SDL_Init(SDL_INIT_VIDEO | SDL_INIT_TIMER) != 0) {
         fprintf(stderr, "cannot initialize SDL: %s\n", SDL_GetError());
         gpc_objects_free(&objects);
         gpc_track_free(&track);
-        free(dashboard_pixels);
-        gpc_buffer_free(&dashboard_data);
+        gpc_track_free(&rear_track);
+        gpc_cockpit_free(&cockpit);
         gpc_exe_free(&exe);
         return 1;
     }
@@ -404,8 +378,8 @@ static int start_game(const char *exe_path, const char *dashboard_path,
         SDL_Quit();
         gpc_objects_free(&objects);
         gpc_track_free(&track);
-        free(dashboard_pixels);
-        gpc_buffer_free(&dashboard_data);
+        gpc_track_free(&rear_track);
+        gpc_cockpit_free(&cockpit);
         gpc_exe_free(&exe);
         return 1;
     }
@@ -438,19 +412,27 @@ static int start_game(const char *exe_path, const char *dashboard_path,
                     automatic = !automatic;
                     car.automatic = automatic;
                 } else if (key == SDLK_r) {
+                    cockpit.wheel_frame = 0;
                     new_race(&car, &phys, &exe.race[race_index], &track, automatic,
                              &prev_view, &cur_view);
                     accum = 0.0;
                     respawn_ticks = 0;
                 } else if (key >= SDLK_1 && key <= SDLK_8) {
                     int selected = (int)(key - SDLK_1);
-                    GpcTrack next;
+                    GpcTrack next, next_rear;
                     if (build_race_track(&next, &exe, selected, RACE_LAPS + 2) != GPC_OK) {
                         fprintf(stderr, "cannot build circuit %s\n", exe.race[selected].name);
                         running = 0;
+                    } else if (gpc_track_reverse(&next_rear, &next) != GPC_OK) {
+                        fprintf(stderr, "cannot build rear-view circuit %s\n", exe.race[selected].name);
+                        gpc_track_free(&next);
+                        running = 0;
                     } else {
                         gpc_track_free(&track);
+                        gpc_track_free(&rear_track);
                         track = next;
+                        rear_track = next_rear;
+                        cockpit.wheel_frame = 0;
                         race_index = selected;
                         object_ctx.race = &exe.race[race_index];
                         new_race(&car, &phys, &exe.race[race_index], &track, automatic,
@@ -484,6 +466,7 @@ static int start_game(const char *exe_path, const char *dashboard_path,
         while (accum >= tick_seconds && steps < 5) {
             prev_view = cur_view;
             gpc_car_tick(&car, &phys, &exe.race[race_index], &input);
+            gpc_cockpit_tick(&cockpit, &car);
             cur_view = make_view(&car, &exe.race[race_index], &track);
             accum -= tick_seconds;
             steps++;
@@ -493,6 +476,7 @@ static int start_game(const char *exe_path, const char *dashboard_path,
                 if (respawn_ticks == 0) respawn_ticks = 2 * GPC_PHYS_HZ;
                 if (--respawn_ticks == 0) {
                     gpc_car_respawn(&car, &phys);
+                    cockpit.wheel_frame = 0;
                     cur_view = make_view(&car, &exe.race[race_index], &track);
                     prev_view = cur_view;
                 }
@@ -504,15 +488,27 @@ static int start_game(const char *exe_path, const char *dashboard_path,
         camera = view_camera(&track, &view, &segment);
         memset(frame, 0, sizeof(frame));
         gpc_canvas_init(&canvas, frame, GPC_SCREEN_W, GPC_SCREEN_W, GPC_SCREEN_H);
-        gpc_draw_background(&canvas, GPC_C_CYAN_LT, GPC_C_GREEN);
+        gpc_cockpit_background(&cockpit, &canvas, race_index, view.heading);
         gpc_draw_road_range_hook(&canvas, &track, &camera, segment - 3, segment + DRAW_AHEAD,
                                  gpc_objects_segment_hook, &object_ctx);
         gpc_draw_tunnel_range(&canvas, &track, &camera, segment - 3, segment + DRAW_AHEAD);
-        gpc_blit_indexed(frame, GPC_SCREEN_W, GPC_SCREEN_W, GPC_SCREEN_H,
-                         dashboard_shape.x, dashboard_shape.y,
-                         (int)GPC_SHAPE_WIDTH(&dashboard_shape),
-                         (int)GPC_SHAPE_HEIGHT(&dashboard_shape),
-                         NULL, dashboard_pixels);
+        {
+            double pos = track.count - 1 - view.dist;
+            double heading = fmod(view.heading + gpc_road_turn(&track, view.dist) + 32768.0, 65536.0);
+            int first = (int)floor(pos);
+            GpcCamera back;
+            GpcObjectContext back_objects = object_ctx;
+            back_objects.track = &rear_track;
+            back_objects.reverse = 1;
+            if (heading < 0.0) heading += 65536.0;
+            back = gpc_camera_on_road(&rear_track, pos, -view.lateral, 32768.0 - heading);
+            gpc_canvas_init(&canvas, rear, GPC_SCREEN_W, GPC_SCREEN_W, GPC_VIEW_H);
+            gpc_cockpit_background(&cockpit, &canvas, race_index, view.heading + 180.0 * 256.0);
+            gpc_draw_road_range_hook(&canvas, &rear_track, &back, first - 3, first + DRAW_AHEAD,
+                                     gpc_objects_segment_hook, &back_objects);
+            gpc_draw_tunnel_range(&canvas, &rear_track, &back, first - 3, first + DRAW_AHEAD);
+        }
+        gpc_cockpit_draw(&cockpit, frame, rear, &car, &phys, &exe);
         render_frame(window, frame, ega);
 
         if (tick - caption_tick >= 250) {
@@ -539,8 +535,8 @@ static int start_game(const char *exe_path, const char *dashboard_path,
     SDL_Quit();
     gpc_objects_free(&objects);
     gpc_track_free(&track);
-    free(dashboard_pixels);
-    gpc_buffer_free(&dashboard_data);
+    gpc_track_free(&rear_track);
+    gpc_cockpit_free(&cockpit);
     gpc_exe_free(&exe);
     return 0;
 }

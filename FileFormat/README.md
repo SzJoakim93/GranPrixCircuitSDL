@@ -20,6 +20,22 @@ follows bends. Press 1-8 to change circuit, R to restart, and Esc to quit. The
 window title shows the current speed and lap. The sprite inspection utility is
 built as `bin\gpc_assets_demo.exe`.
 
+`gpc_cockpit.c` decodes the original wheel/hand frames, wheel marker and damage
+strip from `XTRACKA.PES`. Wheel animation advances one state per physics tick
+(`585B`); marker coordinates (`58BF`, `DS:5DAE/5DEA`) and RPM needle endpoints
+(`5957`, `DS:58A6`) are loaded from `GPEGA.EXE`. Speed uses the existing HUD speed
+value; damage shows the lost fraction of health (`5A3A`). The tiny speed digits
+are drawn in software rather than reproducing the DOS text blitter.
+
+All eight circuit `.PES` archives are required beside the selected `CAR*.PES`.
+Their `scen/sce2/sce3/sce4` strips form a wrapping panorama whose bottom sits at
+the horizon; its horizontal offset follows absolute viewing direction.
+Mirrors render a reversed copy of the road (including the wrapped track behind
+the starting grid), kerbs, and track objects, with a horizontally reflected
+image clipped to the original dashboard's mirror apertures. This mirror
+viewport/panorama mapping is an approximation; hills and exact DOS scenery
+selection/scanline rendering remain unimplemented.
+
 Automatic transmission starts in first gear at idle, matching the original
 race initialization (`1000:02C3`), rather than revving in neutral before launch.
 Manual transmission starts in neutral; Space/X shifts up, Enter/Z shifts down,
@@ -36,7 +52,7 @@ The road depth, width, steering pan, and curve offsets follow the original
 executable's road-relative projection; fractional positions are interpolated.
 The departing piece's curve contribution fades with its remaining length,
 avoiding horizontal jumps at piece boundaries when driving through corners.
-Scenery placement has not been verified.
+Roadside scenery placement has not been verified against DOS.
 The shipped track indices, minimaps, and physics tables match the available
 GPEGA.EXE; the per-tick physics port remains incomplete. In particular, the
 renderer does not reproduce the original scanline drawing, curve, elevation, or
@@ -60,7 +76,13 @@ track_lap_test.exe
 physics_test.exe C:\path\to\GPEGA.EXE
 original_track_test.exe C:\path\to\GPEGA.EXE
 original_projection_test.exe C:\path\to\GPEGA.EXE
+gcc -std=c99 -Wall -Wextra tests\cockpit_test.c src\gpc_cockpit.c src\gpc_render.c src\gpc_physics.c src\gpc_exe.c src\gpc_assets.c -lm -o cockpit_test.exe
+cockpit_test.exe bin\Data\CAR1.PES bin\Data\XTRACKA.PES bin\Data\GPEGA.EXE
 ```
+
+The cockpit regression checks all eight panoramas, steering pan and wrap,
+mirror clipping/reflection, instruments, wheel animation and reversed track
+geometry. Repeat it with `CAR2.PES` and `CAR3.PES` for the other dashboards.
 
 # Proof of concept
 

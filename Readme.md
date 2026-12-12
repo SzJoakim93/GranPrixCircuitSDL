@@ -9,10 +9,10 @@ Grand Prix Circuit SDL is an SDL port of **Grand Prix Circuit** by Accolade Inc 
 * There is no public release yet.
 
 * Asset loader works
+* Track loader works
+* Physics works
 
 ## ToDo
-* Track loader
-* Physics
 * AI opponents
 * Menu implementation
 * Sound effects
@@ -44,6 +44,13 @@ The game still uses `FileFormat/physics.json` for its physics tables.
 Automatic transmission starts in first gear; manual transmission starts in
 neutral. Press G to toggle transmission, Space/X to shift up, and Enter/Z to
 shift down. Restart and crash respawn restore the selected starting gear.
+
+The cockpit now displays animated steering, speed, RPM and damage. Circuit
+scenery sits above the horizon and pans with the viewing direction. Both mirrors
+render the road and track objects behind the car. Keep `XTRACKA.PES` and all eight
+circuit `.PES` archives beside the selected `CAR*.PES` archive; these are required
+for the cockpit and scenery. The mirror projection is an SDL approximation, not
+yet an exact reproduction of the DOS mirror renderer.
 
 ### Controls
 
