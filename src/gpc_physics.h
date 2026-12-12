@@ -1,8 +1,8 @@
 /*
  * gpc_physics.h - car physics recovered from GPEGA.EXE
  *
- * A faithful port of the original's per-tick car model.  Everything here was
- * read from the executable (addresses in [brackets] are DS offsets of the
+ * A partial port of the original's per-tick car model.  The following details
+ * were read from the executable (addresses in [brackets] are DS offsets of the
  * original variables, "code" addresses are Ghidra/packed-image offsets):
  *
  *  TICK RATE        The PIT is programmed with divisor 0x2E9C (11932) = 100 Hz,
@@ -66,7 +66,7 @@ typedef struct GpcPhysTables {
     int torque[97];                    /* DS:5730  engine force vs rpm>>7     */
     int ratio[GPC_MAX_GEAR_SLOTS];     /* DS:5722  word per gear (hi byte used) */
     int drag[64];                      /* DS:5F65  drag vs (speed>>8)>>2      */
-    int sine[128];                     /* DS:5D52  255*sin(i degrees), i<=90  */
+    int sine[129];                     /* DS:5D52  lookup for |signed byte|   */
     int steer_tab[16];                 /* DS:5F49  signed, +1 = left          */
     int thr_tab[16];                   /* DS:5F58  signed                     */
     int dir_code[16];                  /* DS:08F4  direction nibble -> code   */

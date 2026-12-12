@@ -91,7 +91,7 @@ int gpc_phys_load(const char *exe_path, GpcPhysTables *t)
         t->lever_y[i] = rd16(d + 0x57A8 + 4 * i);
     }
     for (i = 0; i < 64; i++)  t->drag[i] = d[0x5F65 + i];
-    for (i = 0; i < 128; i++) t->sine[i] = d[0x5D52 + i];
+    for (i = 0; i < 129; i++) t->sine[i] = d[0x5D52 + i];
     for (i = 0; i < 16; i++) {
         t->steer_tab[i] = s8(d[0x5F49 + i]);
         t->thr_tab[i]   = s8(d[0x5F58 + i]);
@@ -315,7 +315,11 @@ static void overrev(GpcCar *c, const GpcPhysTables *t)
 {
     if (c->state == GPC_ST_ENGINE) { decel(c, t, 0x300); return; }
     if (c->rpm <= 0xDAC) { c->engine_damage = 0; return; }
-    if (c->rpm <= t->rpm_upshift) { c->engine_damage = 0; return; }
+    if (c->rpm <= t->rpm_upshift) {
+        int recovery = ((-c->rpm) & 0xFFFF) >> 1;
+        c->engine_damage = (c->engine_damage < recovery) ? 0 : c->engine_damage - recovery;
+        return;
+    }
     c->engine_damage += c->damage_rate;
     if (c->engine_damage >= t->engine_dmg_limit) {
         c->state = GPC_ST_ENGINE;
@@ -515,7 +519,7 @@ static void track_steps(GpcCar *c, const GpcPhysTables *t, const GpcRaceTrack *r
 
         /* --- lateral position (528F) --- */
         ax = s8((c->heading >> 8) & 0xFF);
-        ax = (ax > 0) ? t->sine[ax] : -t->sine[iabs(ax) > 127 ? 127 : iabs(ax)];
+        ax = (ax > 0) ? t->sine[ax] : -t->sine[iabs(ax)];
         lat = c->lateral + ax;
         if (lat > GPC_LATERAL_LIMIT) lat = GPC_LATERAL_LIMIT;
         if (lat < -GPC_LATERAL_LIMIT) lat = -GPC_LATERAL_LIMIT;
@@ -593,6 +597,8 @@ void gpc_car_tick(GpcCar *c, const GpcPhysTables *t, const GpcRaceTrack *race,
 
     overrev(c, t);                         /* 5482 */
     steps_from_speed(c);                   /* 5151 */
+    c->throttle = 0;
+    c->steer_in = 0;
     gearbox(c, t, bits);                   /* 4E8F */
     steering(c);                           /* 3FD4 */
     if (c->engine_cut == 0) engine_tick(c, t);   /* 5012 */

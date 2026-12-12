@@ -303,7 +303,7 @@ static int load_physics_json(const char *path, GpcPhysTables *t)
     PHYS_ARRAY("torque", t->torque, 97);
     PHYS_ARRAY("ratio", t->ratio, GPC_MAX_GEAR_SLOTS);
     PHYS_ARRAY("drag", t->drag, 64);
-    PHYS_ARRAY("sine", t->sine, 128);
+    PHYS_ARRAY("sine", t->sine, 129);
     PHYS_ARRAY("steer", t->steer_tab, 16);
     PHYS_ARRAY("throttle", t->thr_tab, 16);
     PHYS_ARRAY("dir_code", t->dir_code, 16);

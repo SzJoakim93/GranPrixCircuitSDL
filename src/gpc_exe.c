@@ -199,6 +199,6 @@ int gpc_track_net_turn(const GpcExeData *d, int race)
 {
     const GpcRaceTrack *t = &d->race[race];
     int i, sum = 0;
-    for (i = GPC_TRACK_START; i < t->length; i++) sum += d->piece[t->index[i]].curve;
+    for (i = 0; i < t->length; i++) sum += d->piece[t->index[i]].curve;
     return sum;
 }

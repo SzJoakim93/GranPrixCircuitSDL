@@ -18,6 +18,27 @@ follows bends. Press 1-8 to change circuit, R to restart, and Esc to quit. The
 window title shows the current speed and lap. The sprite inspection utility is
 built as `bin\gpc_assets_demo.exe`.
 
+The decoded lap includes every entry in the track index; position 20 is the
+starting position, not the beginning of a shorter lap. The road renderer still
+uses prototype geometry, so its apparent scale and the physics have not yet
+been verified against the original executable.
+The shipped track indices, minimaps, and physics tables match the available
+GPEGA.EXE; the per-tick physics port remains incomplete. In particular, the
+renderer is not a port of the original road projection, and other cars,
+collisions, and some game states are not implemented.
+The physics JSON angle lookup has 129 entries, including the original byte used
+for the signed angle -128.
+
+The standalone regressions can be built with the same C compiler used for the
+game. The physics test needs a local copy of the original executable:
+
+```text
+gcc -std=c99 -Wall -Wextra tests\track_lap_test.c src\gpc_render.c src\gpc_exe.c src\gpc_assets.c -lm -o track_lap_test.exe
+gcc -std=c99 -Wall -Wextra tests\physics_test.c src\gpc_physics.c src\gpc_exe.c src\gpc_assets.c -lm -o physics_test.exe
+track_lap_test.exe
+physics_test.exe C:\path\to\GPEGA.EXE
+```
+
 # Proof of concept
 
 An installation of python 3 is required to run the proof of concept. Create a subdirectory called `grandprix` and put the original game in this directory before running `extract-sprites.py`. All sprites from all PCS (4 colors CGA) and PES (16 colors EGA) files in the grandprix directory will be unpacked to a new directory called `sprites`.

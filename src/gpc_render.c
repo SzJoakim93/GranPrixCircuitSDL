@@ -110,8 +110,9 @@ int gpc_track_from_race(GpcTrack *t, const GpcExeData *d, int race)
     r = &d->race[race];
     rc = gpc_track_init(t);
     if (rc != GPC_OK) return rc;
-    for (i = GPC_TRACK_START; i < r->length; i++) {
-        const GpcPiece *p = &d->piece[r->index[i]];
+    for (i = 0; i < r->length; i++) {
+        int pos = (GPC_TRACK_START + i) % r->length;
+        const GpcPiece *p = &d->piece[r->index[pos]];
         heading += (double)p->curve * GPC_CURVE_UNIT_RAD;
         rc = gpc_track_add_exact(t, heading, 0.0, gpc_piece_has_shakers(p), 0);
         if (rc != GPC_OK) { gpc_track_free(t); return rc; }
@@ -333,7 +334,7 @@ static void road_segment(const Ctx *k, const GpcTrack *t, int i)
                      GPC_C_WHITE);
     }
 
-    if (i % 4 < 2) {
+    if ((i & 4) == 0) {
         draw_quad(k, edge(cur, -CENTRAL_SIGNAL_LENGTH, 0), edge(prv, -CENTRAL_SIGNAL_LENGTH, 0),
                      edge(prv,  CENTRAL_SIGNAL_LENGTH, 0), edge(cur,  CENTRAL_SIGNAL_LENGTH, 0),
                      GPC_C_WHITE);

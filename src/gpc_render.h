@@ -66,7 +66,8 @@ int  gpc_track_add_exact(GpcTrack *t, double rot_y, double rot_x, int shakers, i
 /*
  * Build the segment list of a decoded circuit (gpc_exe.h): one segment per
  * position, heading += curve * 2*pi/1024, rumble strips where the piece curve
- * is non-zero.  Segment index = position - GPC_TRACK_START + 1.
+ * is non-zero. Starts at GPC_TRACK_START and includes the entire circuit,
+ * wrapping through positions 0..GPC_TRACK_START-1.
  * Hills and tunnels are not applied yet (their piece flags are not decoded).
  */
 int  gpc_track_from_race(GpcTrack *t, const GpcExeData *d, int race);

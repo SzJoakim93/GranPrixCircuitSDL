@@ -53,7 +53,7 @@
  *
  *  Positive curve = turn right: Brazilian and Detroit sum to -1024 (anticlockwise
  *  circuits), Canadian, British, Italian to +1024, Japanese to 0.
- *  Monaco (+1003) and German (+1018) lose a little turning: some contribution
+ *  Monaco (+1023) and German (+1018) lose a little turning: some contribution
  *  is still undecoded.
  */
 #ifndef GPC_EXE_H
