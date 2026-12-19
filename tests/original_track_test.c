@@ -25,25 +25,26 @@ int main(int argc, char **argv)
         const GpcRaceTrack *race = &exe.race[r];
         GpcCar car;
         int ticks = 0, first;
+        int expected_first = race->length + GPC_TIMING_LINE - GPC_TRACK_START;
 
         gpc_car_reset(&car, &tables, 3, 0);
         car.automatic = 0;
-        while (car.lap_number < 2 && ticks <= race->length + 14) {
+        while (car.lap_number < 2 && ticks <= expected_first) {
             car.speed = 0x8000;
             car.frac = 0;
             gpc_car_tick(&car, &tables, race, &input);
             ticks++;
         }
         first = ticks;
-        while (car.lap_number < 3 && ticks <= first + race->length + 1) {
+        while (car.lap_number < 3 && ticks <= first + race->length) {
             car.speed = 0x8000;
             car.frac = 0;
             gpc_car_tick(&car, &tables, race, &input);
             ticks++;
         }
-        if (first != race->length + 14 || ticks - first != race->length + 1 ||
-            car.lap_number != 3) {
-            fprintf(stderr, "%s: lap timing does not match the original\n", race->name);
+        if (first != expected_first || ticks - first != race->length ||
+            car.lap_number != 3 || car.last_lap_ticks != (unsigned)race->length) {
+            fprintf(stderr, "%s: lap was not recorded at the timing line\n", race->name);
             gpc_exe_free(&exe);
             return 1;
         }

@@ -149,13 +149,13 @@ void gpc_car_reset(GpcCar *c, const GpcPhysTables *t, int laps_total,
     reset_gearbox(c, t);
     c->pos = GPC_TRACK_START;                         /* 0174: A + 0x14 */
     c->lap_number = 1;
-    c->lap_countdown = 0xFFFF;
     c->laps_total = laps_total;
+    c->skill = 2;
+    c->damage_rate = 2;
     reset_stats(c, t);
 }
 
-/* After a crash/retirement the original restarts the car; the details live in
- * code that is not ported.  This puts the car back on the road centre. */
+/* Place a recovered car back on the road centre at its current position. */
 void gpc_car_respawn(GpcCar *c, const GpcPhysTables *t)
 {
     c->speed = 0;
@@ -171,8 +171,11 @@ void gpc_car_respawn(GpcCar *c, const GpcPhysTables *t)
     c->heading = 0;
     c->lateral = 0;
     c->skid = 0;
+    c->engine_on = 1;
     c->engine_cut = 0;
     c->engine_damage = 0;
+    c->moving = c->steps = 0;
+    c->on_grass = 0;
     c->state = GPC_ST_RACING;
     reset_stats(c, t);
 }
@@ -201,10 +204,12 @@ static int engine_force(const GpcCar *c, const GpcPhysTables *t)
     return t->torque[bx] * ((c->ratio >> 8) & 0xFF);
 }
 
-static void speed_hi_add(GpcCar *c, int delta)
+static void change_speed(GpcCar *c, int delta)
 {
-    int hi = (((c->speed >> 8) & 0xFF) + delta) & 0xFF;
-    c->speed = (c->speed & 0xFF) | ((unsigned)hi << 8);
+    long speed = (long)c->speed + delta;
+    if (speed < 0) speed = 0;
+    if (speed > 0xFFFFL) speed = 0xFFFFL;
+    c->speed = (unsigned)speed;
 }
 
 /* 5556: judge the rpm jump caused by a shift / clutch release.  old = rpm before. */
@@ -214,14 +219,14 @@ static void shift_check(GpcCar *c, int old)
 
     if (cx < -2700) {                       /* over-rev on a downshift */
         c->shift_drop = 3;
-        speed_hi_add(c, -5);
+        change_speed(c, -5 * 256);
         return;
     }
     if (c->gear == 1) {
         if (cx < 0xAF0) return;
         c->shift_drop = ((cx >> 8) & 0xFF) >> 1;
         c->rpm = s16(old - 0x44C);
-        speed_hi_add(c, 0x12);
+        change_speed(c, 0x12 * 256);
         return;
     }
     if (cx < 0x898) return;
@@ -232,8 +237,7 @@ static void shift_check(GpcCar *c, int old)
 static void decel(GpcCar *c, const GpcPhysTables *t, int amount)
 {
     c->clutch = 0;
-    c->speed = (c->speed - (unsigned)amount) & 0xFFFF;
-    if (c->speed > 0xF000u) c->speed = 0;
+    change_speed(c, -amount);
     rpm_from_speed(c, t);
 }
 
@@ -307,14 +311,25 @@ speed_update:
     dragv = t->drag[idx] * 32;                    /* (drag<<8)>>3 */
     dx = s16(((dx & 0xFFFF) >> 1) - dragv);
     dx = asr(dx, 3);
-    c->speed = (c->speed + (unsigned)(dx & 0xFFFF)) & 0xFFFF;
+    change_speed(c, dx);
     rpm_from_speed(c, t);
 }
 
-/* 5482: engine over-rev damage / dead engine */
+static void total_car(GpcCar *c, int state)
+{
+    c->state = state;
+    c->health = 0;
+    c->engine_on = 0;
+    c->engine_cut = 0xFF;
+    c->speed = 0;
+    c->rpm = 0;
+    c->moving = c->steps = 0;
+    c->throttle = c->steer_in = 0;
+}
+
+/* 5482: engine over-rev damage */
 static void overrev(GpcCar *c, const GpcPhysTables *t)
 {
-    if (c->state == GPC_ST_ENGINE) { decel(c, t, 0x300); return; }
     if (c->rpm <= 0xDAC) { c->engine_damage = 0; return; }
     if (c->rpm <= t->rpm_upshift) {
         int recovery = ((-c->rpm) & 0xFFFF) >> 1;
@@ -322,10 +337,7 @@ static void overrev(GpcCar *c, const GpcPhysTables *t)
         return;
     }
     c->engine_damage += c->damage_rate;
-    if (c->engine_damage >= t->engine_dmg_limit) {
-        c->state = GPC_ST_ENGINE;
-        c->engine_cut = 0xFF;
-    }
+    if (c->engine_damage >= t->engine_dmg_limit) total_car(c, GPC_ST_ENGINE);
 }
 
 /* 5415: coasting deceleration after the engine died / while skidding */
@@ -467,24 +479,29 @@ static int piece_at(const GpcRaceTrack *race, int p)
     return race->index[((p % race->length) + race->length) % race->length];
 }
 
+static void init_track_curves(GpcCar *c, const GpcPhysTables *t,
+                              const GpcRaceTrack *race)
+{
+    int i;
+    c->curve = t->piece[piece_at(race, c->pos)].curve * 64;
+    c->curve_ahead = 0;
+    for (i = 1; i <= 8; i++)
+        c->curve_ahead += t->piece[piece_at(race, c->pos + i)].curve * 64;
+}
+
 /* 518F: the per-step loop */
 static void track_steps(GpcCar *c, const GpcPhysTables *t, const GpcRaceTrack *race)
 {
     int len = race->length;
-
+    int timing_line = GPC_TIMING_LINE % len;
     if (c->moving == 0) goto tail;
 
     for (;;) {
         int hi, cx, bx, limit, demand;
-        int ax, step, lat;
+        int ax, lat;
         const GpcPiece *pc;
 
-        c->steps = (c->steps - 1) & 0xFF;
-        c->lap_countdown = (c->lap_countdown - 1) & 0xFFFF;
-        if (c->lap_countdown == 0) {              /* crossed the timing line */
-            c->lap_number++;
-            if (c->lap_number > c->laps_total) c->state = GPC_ST_FINISHED;
-        }
+        c->steps--;
 
         /* --- grip: centripetal demand against the grip limit (51C3) --- */
         hi = (c->speed >> 8) & 0xFF;
@@ -494,12 +511,10 @@ static void track_steps(GpcCar *c, const GpcPhysTables *t, const GpcRaceTrack *r
         c->demand = demand;
         c->wheel_eff = c->wheel;
         limit = c->grip >> 2;
-        if (demand - limit >= 0) {
+        if (demand > limit) {
             long q;
-            if (demand >= c->skid_demand) {
-                c->skid = limit;
-                if (demand - 0x3C <= c->skid_demand) c->skid = 0;    /* human player */
-            }
+            if (demand - 0x3C > c->skid_demand)
+                c->skid = c->wheel < 0 ? -1 : 1;
             c->demand = limit;
             q = ((long)limit << 16) / (cx ? cx : 1);
             if (q > 0xFFFF) q = 0xFFFF;
@@ -507,7 +522,7 @@ static void track_steps(GpcCar *c, const GpcPhysTables *t, const GpcRaceTrack *r
             ax = iabs(c->wheel_eff - c->wheel);
             ax &= 0xFE00;
             if (ax >= 0x200) ax = 0x200;
-            c->speed = (c->speed - (unsigned)ax) & 0xFFFF;
+            change_speed(c, -ax);
             rpm_from_speed(c, t);
         }
 
@@ -528,15 +543,11 @@ static void track_steps(GpcCar *c, const GpcPhysTables *t, const GpcRaceTrack *r
         c->on_grass = 0;
 
         /* --- off the road? (52B4 / 5355) --- */
-        if (lat > GPC_ROAD_HALF || lat < -GPC_ROAD_HALF) {
+        if (c->state == GPC_ST_RACING && (lat > GPC_ROAD_HALF || lat < -GPC_ROAD_HALF)) {
             pc = &t->piece[piece_at(race, c->pos)];
             if (s8(pc->type) >= 0x4D) {                       /* barrier */
-                c->engine_cut = 0xFF;
-                c->speed = 0;
-                c->health = 0;
-                c->state = GPC_ST_CRASH;
-                c->pos -= 2;
-                goto advance;
+                total_car(c, GPC_ST_CRASH);
+                break;
             }
             if ((pc->type & 0x20) != 0 && lat > -3360) {      /* kerb */
                 if ((pc->type & 0x04) != 0 && lat >= -1960) goto grass;
@@ -548,31 +559,34 @@ static void track_steps(GpcCar *c, const GpcPhysTables *t, const GpcRaceTrack *r
                 decel(c, t, (int)(c->speed >> 5));
                 /* 53DF: wear */
                 c->health -= t->damage_by_skill[c->skill];
-                if (c->health < 0) {
-                    c->health = 0;
-                    c->engine_cut = 0xFF;
-                    c->state = GPC_ST_RETIRED;
+                if (c->health <= 0) {
+                    total_car(c, GPC_ST_RETIRED);
+                    break;
                 }
                 c->brake_power -= c->damage_rate;
+                if (c->brake_power < 0) c->brake_power = 0;
                 c->grip -= c->damage_rate >> 3;
+                if (c->grip < 0) c->grip = 0;
             }
         }
 
     advance:
         /* --- next piece (52C4) --- */
-        step = c->pos + 1;
-        if (step > len) {                                     /* wrapped round the ring */
+        if (++c->pos == len) {
             c->wraps++;
-            c->pos -= len;
-            c->lap_countdown = 0x21;
-            break;                                            /* rest of the steps dropped */
+            c->pos = 0;
         }
-        c->pos = step;
-        c->curve_ahead = s16(c->curve_ahead + t->piece[piece_at(race, step + 8)].curve * 64);
-        pc = &t->piece[piece_at(race, step)];
+        pc = &t->piece[piece_at(race, c->pos)];
         c->curve = pc->curve * 64;
-        c->curve_ahead = s16(c->curve_ahead - c->curve);
-        if (s8(c->steps) <= 0) break;
+        c->curve_ahead += t->piece[piece_at(race, c->pos + 8)].curve * 64 - c->curve;
+
+        /* The first pass of the line is just after leaving the starting grid. */
+        if (c->state == GPC_ST_RACING && c->wraps > 0 && c->pos == timing_line) {
+            c->last_lap_ticks = c->lap_ticks;
+            if (++c->lap_number > c->laps_total) c->state = GPC_ST_FINISHED;
+            else c->lap_ticks = 0;
+        }
+        if (c->steps == 0) break;
     }
 
 tail:
@@ -596,15 +610,22 @@ void gpc_car_tick(GpcCar *c, const GpcPhysTables *t, const GpcRaceTrack *race,
         if (in->shift_down) bits |= 0x20;
     }
 
-    overrev(c, t);                         /* 5482 */
+    if (gpc_car_totaled(c)) return;
+    if (c->ticks == 0) init_track_curves(c, t, race);
+    if (c->state == GPC_ST_RACING) overrev(c, t);
+    if (gpc_car_totaled(c)) return;
+
     steps_from_speed(c);                   /* 5151 */
     c->throttle = 0;
     c->steer_in = 0;
     gearbox(c, t, bits);                   /* 4E8F */
     steering(c);                           /* 3FD4 */
     if (c->engine_cut == 0) engine_tick(c, t);   /* 5012 */
+    if (c->state == GPC_ST_RACING &&
+        (c->lap_ticks != 0 || c->lap_number > 1 || c->speed != 0 || c->moving))
+        c->lap_ticks++;
     track_steps(c, t, race);               /* 518F */
-    coast(c, t);                           /* 5415 */
+    if (!gpc_car_totaled(c)) coast(c, t);   /* 5415 */
     c->ticks++;
 }
 
@@ -634,6 +655,12 @@ int gpc_car_rpm(const GpcCar *c)           { return c->rpm; }
 int gpc_car_on_road(const GpcCar *c)
 {
     return c->lateral <= GPC_ROAD_HALF && c->lateral >= -GPC_ROAD_HALF;
+}
+
+int gpc_car_totaled(const GpcCar *c)
+{
+    return c->state == GPC_ST_RETIRED || c->state == GPC_ST_ENGINE ||
+           c->state == GPC_ST_CRASH;
 }
 
 int gpc_car_piece(const GpcCar *c, const GpcRaceTrack *race)

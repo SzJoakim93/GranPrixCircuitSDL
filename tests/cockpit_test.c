@@ -77,11 +77,26 @@ int main(int argc, char **argv)
     if (!memcmp(frame + 115 * GPC_SCREEN_W + 104,
                 other + 115 * GPC_SCREEN_W + 104, 3))
         return fail("speedometer did not change");
+    car.lap_number = 2;
+    car.lap_ticks = 12;
+    car.last_lap_ticks = 658;
+    gpc_cockpit_draw(&cockpit, frame, rear, &car, &tables, &exe);
+    if (!memcmp(frame + 10 * GPC_SCREEN_W + 34, other + 10 * GPC_SCREEN_W + 34, 24) ||
+        !memcmp(frame + 18 * GPC_SCREEN_W + 34, other + 18 * GPC_SCREEN_W + 34, 28) ||
+        !memcmp(frame + 26 * GPC_SCREEN_W + 34, other + 26 * GPC_SCREEN_W + 34, 28))
+        return fail("lap number, current time or previous time was not drawn");
+    memcpy(other, frame, sizeof(frame));
     car.health = 0;
+    car.state = GPC_ST_CRASH;
     gpc_cockpit_draw(&cockpit, frame, rear, &car, &tables, &exe);
     if (!memcmp(frame + 114 * GPC_SCREEN_W + 136,
                 other + 114 * GPC_SCREEN_W + 136, 80))
         return fail("damage indicator did not change");
+    if (frame[24 * GPC_SCREEN_W + 130] != GPC_C_RED_LT ||
+        frame[66 * GPC_SCREEN_W + 283] != GPC_C_WHITE ||
+        (other[24 * GPC_SCREEN_W + 130] == GPC_C_RED_LT &&
+         other[66 * GPC_SCREEN_W + 283] == GPC_C_WHITE))
+        return fail("totaled car did not show the damage graphic");
     car.wheel = 0xE80;
     gpc_cockpit_tick(&cockpit, &car);
     if (cockpit.wheel_frame != 1) return fail("wheel skipped its intermediate frame");

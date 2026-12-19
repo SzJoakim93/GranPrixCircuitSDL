@@ -208,7 +208,8 @@ static int load_physics_json(const char *path, GpcPhysTables *t)
     PHYS_ARRAY("damage_by_skill", t->damage_by_skill, 5);
 #undef PHYS_INT
 #undef PHYS_ARRAY
-    if (t->max_gear < 1 || t->max_gear >= GPC_MAX_GEAR_SLOTS) goto done;
+    if (t->max_gear < 1 || t->max_gear >= GPC_MAX_GEAR_SLOTS ||
+        t->health_max <= 0 || t->engine_dmg_limit <= 0) goto done;
     rc = GPC_OK;
 
 done:
@@ -313,7 +314,7 @@ static int start_game(const char *exe_path, const char *dashboard_path,
     static gpc_u8 rear[GPC_SCREEN_W * GPC_VIEW_H];
     SDL_Surface *window;
     Uint32 ega[16];
-    int i, rc, running = 1, automatic = 1, respawn_ticks = 0;
+    int i, rc, running = 1, automatic = 1;
     double accum = 0.0;
     CarView prev_view, cur_view;
     Uint32 previous_tick, caption_tick;
@@ -416,7 +417,6 @@ static int start_game(const char *exe_path, const char *dashboard_path,
                     new_race(&car, &phys, &exe.race[race_index], &track, automatic,
                              &prev_view, &cur_view);
                     accum = 0.0;
-                    respawn_ticks = 0;
                 } else if (key >= SDLK_1 && key <= SDLK_8) {
                     int selected = (int)(key - SDLK_1);
                     GpcTrack next, next_rear;
@@ -438,7 +438,6 @@ static int start_game(const char *exe_path, const char *dashboard_path,
                         new_race(&car, &phys, &exe.race[race_index], &track, automatic,
                                  &prev_view, &cur_view);
                         accum = 0.0;
-                        respawn_ticks = 0;
                     }
                 }
             }
@@ -470,17 +469,6 @@ static int start_game(const char *exe_path, const char *dashboard_path,
             cur_view = make_view(&car, &exe.race[race_index], &track);
             accum -= tick_seconds;
             steps++;
-
-            if (car.state == GPC_ST_CRASH || car.state == GPC_ST_RETIRED ||
-                car.state == GPC_ST_ENGINE) {
-                if (respawn_ticks == 0) respawn_ticks = 2 * GPC_PHYS_HZ;
-                if (--respawn_ticks == 0) {
-                    gpc_car_respawn(&car, &phys);
-                    cockpit.wheel_frame = 0;
-                    cur_view = make_view(&car, &exe.race[race_index], &track);
-                    prev_view = cur_view;
-                }
-            }
         }
         if (steps == 5) accum = 0.0;            /* far behind: drop the backlog */
 
@@ -518,12 +506,7 @@ static int start_game(const char *exe_path, const char *dashboard_path,
                      exe.race[race_index].name, gpc_car_speed_display(&car), car.gear,
                      car.automatic ? " (auto)" : "", car.rpm,
                      car.state == GPC_ST_FINISHED ? "Finished" :
-                     car.state == GPC_ST_RACING ? "Racing" : "Crashed");
-            if (car.state != GPC_ST_FINISHED) {
-                char lap[32];
-                snprintf(lap, sizeof(lap), " | Lap %d/%d", car.lap_number, RACE_LAPS);
-                strncat(caption, lap, sizeof(caption) - strlen(caption) - 1);
-            }
+                     gpc_car_totaled(&car) ? "Totaled" : "Racing");
             SDL_WM_SetCaption(caption, NULL);
             caption_tick = tick;
         }

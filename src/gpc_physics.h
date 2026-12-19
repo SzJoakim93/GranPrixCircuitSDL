@@ -122,14 +122,15 @@ typedef struct GpcCar {
     int skid;                          /* [047A]                              */
     int demand;                        /* [9CF6] centripetal demand           */
     /* --- track progress --- */
-    int pos;                           /* [5EBA]-A : piece index 0..lenA      */
+    int pos;                           /* piece index in the track ring      */
     int frac;                          /* [5EBC] 0..255                       */
     int steps;                         /* [0904] steps still to do this tick  */
     int moving;                        /* [5F48]                              */
     int wraps;                         /* [5EC2] completed trips round the ring */
     int lap_number;                    /* [0290] starts at 1                  */
-    int lap_countdown;                 /* [5EF6]                              */
     int laps_total;                    /* [96E4]                              */
+    unsigned lap_ticks;               /* time on the current lap             */
+    unsigned last_lap_ticks;          /* time on the last completed lap      */
     /* --- status --- */
     int state;                         /* [5EF0]                              */
     int health;                        /* [9BD4]                              */
@@ -142,7 +143,7 @@ typedef struct GpcCar {
     int damage_rate;                   /* [033E] over-rev / wear rate (0 off) */
     int engine_on;                     /* [96CE]                              */
     /* --- bookkeeping --- */
-    unsigned ticks;                    /* number of gpc_car_tick() calls      */
+    unsigned ticks;                    /* number of simulated ticks           */
     int dir_code;                      /* [08F1] last direction code          */
     int on_grass;                      /* set when the last step left the road */
     int sound_skid;                    /* [80F6]-like flags for audio         */
@@ -171,6 +172,7 @@ double gpc_car_yaw_right(const GpcCar *c);
 int    gpc_car_speed_display(const GpcCar *c);   /* speed>>8, what the HUD shows */
 int    gpc_car_rpm(const GpcCar *c);
 int    gpc_car_on_road(const GpcCar *c);
+int    gpc_car_totaled(const GpcCar *c);
 /* Piece the car is on (index into the piece table). */
 int    gpc_car_piece(const GpcCar *c, const GpcRaceTrack *race);
 

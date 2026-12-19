@@ -43,7 +43,13 @@ Alternatively, pass the path to your original `GPEGA.EXE` as the first argument.
 The game still uses `FileFormat/physics.json` for its physics tables.
 Automatic transmission starts in first gear; manual transmission starts in
 neutral. Press G to toggle transmission, Space/X to shift up, and Enter/Z to
-shift down. Restart and crash respawn restore the selected starting gear.
+shift down. Press R to restart a race with the selected transmission.
+
+The timing panel shows the current lap, its elapsed time and the previous lap
+time. The clock starts when the car moves and freezes after the final lap or
+when the car is totaled. Driving fast on grass wears down the car. A barrier
+impact, engine failure or a full damage meter totals the car. Press R to race
+again when the damage graphic appears.
 
 The cockpit now displays animated steering, speed, RPM and damage. Circuit
 scenery sits above the horizon and pans with the viewing direction. Both mirrors

@@ -16,7 +16,7 @@ static int sprite_load(GpcCockpitSprite *s, const GpcArchive *a, const char *nam
     size = gpc_archive_entry_size(a, i);
     rc = gpc_shape_parse(&s->shape, data, size, 0);
     if (rc != GPC_OK) return rc;
-    if (!GPC_SHAPE_WIDTH(&s->shape) || !GPC_SHAPE_HEIGHT(&s->shape))
+    if (GPC_SHAPE_WIDTH(&s->shape) == 0 || GPC_SHAPE_HEIGHT(&s->shape) == 0)
         return GPC_ERR_BADFORMAT;
     s->pixels = (gpc_u8 *)malloc(GPC_SHAPE_WIDTH(&s->shape) *
                                 GPC_SHAPE_HEIGHT(&s->shape));
@@ -229,17 +229,26 @@ static void sprite_draw(gpc_u8 *frame, const GpcCockpitSprite *s,
                      mask ? mask->pixels : NULL, s->pixels);
 }
 
-static void digit(gpc_u8 *frame, int x, int y, int n)
+static void text(gpc_u8 *frame, int x, int y, const char *label, gpc_u8 color)
 {
-    static const gpc_u8 font[10][5] = {
+    static const char characters[] = "0123456789:/.-ADEFHILMNOPRST";
+    static const gpc_u8 font[][5] = {
         {7,5,5,5,7}, {2,6,2,2,7}, {7,1,7,4,7}, {7,1,7,1,7}, {5,5,7,1,1},
-        {7,4,7,1,7}, {7,4,7,5,7}, {7,1,1,1,1}, {7,5,7,5,7}, {7,5,7,1,7}
+        {7,4,7,1,7}, {7,4,7,5,7}, {7,1,1,1,1}, {7,5,7,5,7}, {7,5,7,1,7},
+        {0,2,0,2,0}, {1,1,2,4,4}, {0,0,0,0,2}, {0,0,7,0,0},
+        {2,5,7,5,5}, {6,5,5,5,6}, {7,4,6,4,7}, {7,4,6,4,4}, {5,5,7,5,5},
+        {7,2,2,2,7}, {4,4,4,4,7}, {5,7,7,5,5}, {5,7,7,7,5}, {7,5,5,5,7},
+        {6,5,6,4,4}, {6,5,6,5,5}, {7,4,7,1,7}, {7,2,2,2,2}
     };
-    int row, col;
-    for (row = 0; row < 5; row++)
-        for (col = 0; col < 3; col++)
-            if (font[n][row] & (4 >> col))
-                frame[(y + row) * GPC_SCREEN_W + x + col] = GPC_C_RED_LT;
+    for (; *label; label++, x += 4) {
+        const char *glyph = strchr(characters, *label);
+        int row, col;
+        if (!glyph) continue;
+        for (row = 0; row < 5; row++)
+            for (col = 0; col < 3; col++)
+                if (font[glyph - characters][row] & (4 >> col))
+                    frame[(y + row) * GPC_SCREEN_W + x + col] = color;
+    }
 }
 
 static void line(gpc_u8 *frame, int x0, int y0, int x1, int y1, gpc_u8 color)
@@ -257,13 +266,51 @@ static void line(gpc_u8 *frame, int x0, int y0, int x1, int y1, gpc_u8 color)
     }
 }
 
+static void panel(gpc_u8 *frame, int x, int y, int w, int h, gpc_u8 accent)
+{
+    int row;
+    memset(frame + y * GPC_SCREEN_W + x, accent, w);
+    for (row = y + 1; row < y + h; row++)
+        memset(frame + row * GPC_SCREEN_W + x, GPC_C_BLACK, w);
+}
+
+static void lap_time(char time[16], unsigned ticks)
+{
+    unsigned seconds = ticks / GPC_PHYS_HZ;
+    unsigned tenths = ticks % GPC_PHYS_HZ * 10 / GPC_PHYS_HZ;
+    snprintf(time, 16, "%02u:%02u.%u", seconds / 60, seconds % 60, tenths);
+}
+
+static void draw_lap_panel(gpc_u8 *frame, const GpcCar *car)
+{
+    char value[24];
+    int lap = car->state == GPC_ST_FINISHED ? car->laps_total : car->lap_number;
+    panel(frame, 8, 6, 86, 27, GPC_C_CYAN_LT);
+    text(frame, 12, 10, "LAP", GPC_C_CYAN_LT);
+    snprintf(value, sizeof(value), "%d/%d", lap, car->laps_total);
+    text(frame, 34, 10, value, GPC_C_WHITE);
+
+    text(frame, 12, 18, "TIME", GPC_C_CYAN_LT);
+    lap_time(value, car->lap_ticks);
+    text(frame, 34, 18, value, GPC_C_WHITE);
+
+    if (car->state == GPC_ST_FINISHED) {
+        text(frame, 12, 26, "FINISHED", GPC_C_CYAN_LT);
+    } else {
+        text(frame, 12, 26, "LAST", GPC_C_CYAN_LT);
+        if (car->last_lap_ticks) lap_time(value, car->last_lap_ticks);
+        else strcpy(value, "--:--.-");
+        text(frame, 34, 26, value, GPC_C_WHITE);
+    }
+}
+
 void gpc_cockpit_draw(const GpcCockpit *c, gpc_u8 *frame, const gpc_u8 *rear,
                       const GpcCar *car, const GpcPhysTables *tables,
                       const GpcExeData *exe)
 {
     int i, x, y, speed = gpc_car_speed_display(car), damage, rpm = car->rpm;
     int dot_index = abs(car->wheel) / 64, needle;
-    sprite_draw(frame, &c->bend, &c->bend_mask, c->bend.shape.x, c->bend.shape.y);
+    char speed_text[4];
     sprite_draw(frame, &c->dash, NULL, c->dash.shape.x, c->dash.shape.y);
     for (i = 0; i < 2; i++) {
         const GpcMirror *m = &c->mirror[i];
@@ -277,10 +324,8 @@ void gpc_cockpit_draw(const GpcCockpit *c, gpc_u8 *frame, const gpc_u8 *rear,
                     frame[dy * GPC_SCREEN_W + dx] = rear[sy * GPC_SCREEN_W + sx];
             }
     }
-    if (speed > 999) speed = 999;
-    digit(frame, 104, 115, speed / 100);
-    digit(frame, 108, 115, speed / 10 % 10);
-    digit(frame, 112, 115, speed % 10);
+    snprintf(speed_text, sizeof(speed_text), "%03u", (unsigned)speed & 255u);
+    text(frame, 104, 115, speed_text, GPC_C_RED_LT);
     if (c->wheel_frame) {
         int w = c->wheel_frame < 0 ? c->wheel_frame + 2 : c->wheel_frame + 1;
         const GpcCockpitSprite *s = &c->wheel[w];
@@ -317,4 +362,9 @@ void gpc_cockpit_draw(const GpcCockpit *c, gpc_u8 *frame, const gpc_u8 *rear,
             int dst = (114 + y) * GPC_SCREEN_W + 136 + x;
             frame[dst] = (frame[dst] & c->damage_mask.pixels[p]) | c->damage.pixels[p];
         }
+    draw_lap_panel(frame, car);
+    if (gpc_car_totaled(car))
+    {
+        sprite_draw(frame, &c->bend, &c->bend_mask, c->bend.shape.x, c->bend.shape.y);
+    }
 }

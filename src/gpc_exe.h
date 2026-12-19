@@ -68,6 +68,7 @@ extern "C" {
 #define GPC_RACES        8
 #define GPC_PIECES      65
 #define GPC_TRACK_START  0x14        /* first position the game reads        */
+#define GPC_TIMING_LINE  33
 #define GPC_CURVE_UNIT_RAD (6.283185307179586 / 1024.0)
 #define GPC_RPM_NEEDLE_POINTS 222
 #define GPC_WHEEL_DOT_POINTS 60
